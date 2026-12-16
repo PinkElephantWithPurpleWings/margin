@@ -1,5 +1,11 @@
 # Margin — changes
 
+## 1.2.2
+
+- **Notes in web pages sync everywhere.** What you write in a study guide's pads (and anything else a page saves) now goes into Margin's synced database instead of staying on one device. It shows up on your PC and iPad, and live: a page that's open on both updates as you write.
+- Notes you wrote in a page with 1.2.1 (saved on that device only) move into sync the first time you open the page again on that device.
+- **Import notes** on a web page brings in notes you wrote in the same guide on claude.ai (from the guide's *Export notes for Margin* file).
+
 ## 1.2.1
 
 - **Web pages run for real.** HTML files (like the study guides Claude makes) open as working pages instead of code: buttons, hidden solutions, drawing pads and scripts all work. They run in a locked frame, so a page can't see Margin, your notes or your sign-in. Anything a page saves (checked-off answers and so on) is kept on that device. **Show code** at the top switches to the source.

@@ -438,7 +438,12 @@ export async function deleteForever(_id) {
     for (const f of idx.files.values()) if (f.parent === id) await deleteForever(f._id);
     for (const n of idx.notebooks.values()) if (n.parent === id && n.kind !== 'ann') await deleteForever(n._id);
   }
-  if (t === 'file') { const a = idx.annBySrc.get(id); if (a) await deleteForever('nb:' + a); }
+  if (t === 'file') {
+    const a = idx.annBySrc.get(id); if (a) await deleteForever('nb:' + a);
+    // what a web page saved (study-guide pads)
+    const r = await db.allDocs({ startkey: 'hs:' + id + ':', endkey: 'hs:' + id + ':\uffff' });
+    r.rows.forEach(x => kill.push(x.id));
+  }
   if (t === 'notebook') {
     for (const p of pagesOf(id, { withDeleted: true })) {
       const pid = idOf(p._id); kill.push(p._id);
