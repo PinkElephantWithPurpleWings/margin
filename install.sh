@@ -33,8 +33,11 @@ command -v docker >/dev/null || die "Docker is not installed or not running. On 
 docker info >/dev/null 2>&1 || die "Docker is not running (or this is not run as root)."
 docker compose version >/dev/null 2>&1 || die "Docker Compose is missing. On Unraid: Apps tab → search 'Docker Compose Manager' → Install, then run this again."
 command -v curl >/dev/null || die "curl is missing."
-if ! docker ps --format '{{.Names}}' | grep -qx margin-web; then
-  if (ss -ltn 2>/dev/null || netstat -ltn 2>/dev/null) | grep -qE "[:.]$PORT\s"; then
+# (no 'cmd | grep -q' pipes in this script: with pipefail they can fail on a harmless broken pipe)
+running="$(docker ps --format '{{.Names}}')"
+if ! grep -qx margin-web <<<"$running"; then
+  listening="$(ss -ltn 2>/dev/null || netstat -ltn 2>/dev/null || true)"
+  if grep -qE "[:.]$PORT\s" <<<"$listening"; then
     die "Port $PORT is already used by something else. Run again with another port, e.g.:  MARGIN_PORT=8096 bash <(curl -fsSL ...)"
   fi
 fi
@@ -44,7 +47,7 @@ ok "Docker and Docker Compose found"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 api_auth=(); [ -n "${GITHUB_TOKEN:-}" ] && api_auth=(-H "Authorization: Bearer $GITHUB_TOKEN")
 if [ -z "$REF" ]; then
-  REF="$(curl -fsSL "${api_auth[@]}" "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)"
+  REF="$(curl -fsSL "${api_auth[@]}" "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1 || true)"
   REF="${REF:-main}"
 fi
 say "Downloading Margin ($REPO, $REF)…"
@@ -56,7 +59,7 @@ fi
 curl -fsSL "${dl[@]}" -o "$tmp/m.tgz" \
   || die "Could not download from GitHub. Check the internet connection${GITHUB_TOKEN:+ and the token}."
 tar -xzf "$tmp/m.tgz" -C "$tmp"
-src="$(find "$tmp" -mindepth 1 -maxdepth 1 -type d | head -1)"
+src="$(find "$tmp" -mindepth 1 -maxdepth 1 -type d -print -quit)"
 [ -f "$src/server/docker-compose.yml" ] && [ -f "$src/app/index.html" ] || die "The download looks incomplete."
 
 mkdir -p "$DIR"
@@ -77,7 +80,9 @@ ok "Files are in $DIR"
 
 # ---------- 3. secrets ----------
 if [ "$first_install" = 1 ]; then
-  pw="$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 40)"
+  raw="$(head -c 600 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9')"   # reads a fixed amount, so no broken pipe
+  pw="${raw:0:40}"; unset raw
+  [ "${#pw}" -ge 24 ] || die "Could not make a random password."
   tz="$(cat /etc/timezone 2>/dev/null || readlink /etc/localtime 2>/dev/null | sed 's|.*/zoneinfo/||' || echo UTC)"
   cat > "$DIR/.env" <<EOF
 # Made by the Margin installer. Keep this file private.
@@ -111,7 +116,7 @@ ok "Database is up"
 couch() { curl -s -u "$ADMIN" -H 'Content-Type: application/json' "$@"; }
 for d in _users _replicator "$DB"; do
   r="$(couch -X PUT "http://127.0.0.1:$PORT/db/$d")"
-  echo "$r" | grep -qE '"ok":true|file_exists' || die "Could not create database $d: $r"
+  grep -qE '"ok":true|file_exists' <<<"$r" || die "Could not create database $d: $r"
 done
 ok "Databases ready"
 
@@ -137,9 +142,9 @@ else
   esc="$(printf '%s' "$p1" | sed 's/\\/\\\\/g; s/"/\\"/g')"
   r="$(couch -X PUT "http://127.0.0.1:$PORT/db/_users/org.couchdb.user:$user" -d "{\"name\":\"$user\",\"password\":\"$esc\",\"roles\":[],\"type\":\"user\"}")"
   unset p1 p2 esc
-  echo "$r" | grep -qE '"ok":true|conflict' || die "Could not create the login: $r"
+  grep -qE '"ok":true|conflict' <<<"$r" || die "Could not create the login: $r"
   r="$(couch -X PUT "http://127.0.0.1:$PORT/db/$DB/_security" -d "{\"admins\":{\"names\":[],\"roles\":[]},\"members\":{\"names\":[\"$user\"],\"roles\":[]}}")"
-  echo "$r" | grep -q '"ok":true' || die "Could not give $user access: $r"
+  grep -q '"ok":true' <<<"$r" || die "Could not give $user access: $r"
   ok "Login '$user' can use the notes database (nobody else can)"
 fi
 
@@ -153,7 +158,7 @@ if [ -n "$cf" ]; then
     url="https://${existing:-<your notes address>}"
     ok "Caddy already sends ${existing:-an address} to Margin"
   else
-    dom="$(grep -oE 'host [a-z0-9-]+\.[a-z0-9.-]+' "$cf" | head -1 | awk '{print $2}' | cut -d. -f2-)"
+    dom="$(grep -oE 'host [a-z0-9-]+\.[a-z0-9.-]+' "$cf" | head -1 | awk '{print $2}' | cut -d. -f2- || true)"
     echo
     echo "Found your Caddy config: $cf"
     name="$(ask "Private address for Margin (blank = skip)" "${dom:+notes.$dom}")"
@@ -170,10 +175,11 @@ if [ -n "$cf" ]; then
           'NR==n { print ind "@margin host " host; print ind "handle @margin {"; print ind "\treverse_proxy " up; print ind "}"; print "" } { print }' \
           "$cf" > "$tmp/Caddyfile.new"
         cat "$tmp/Caddyfile.new" > "$cf"   # keeps the file's owner and permissions
-        caddy_c="$(docker ps --format '{{.Names}} {{.Mounts}}' | grep -i caddy | awk '{print $1}' | head -1)"
+        caddy_c="$(docker ps --format '{{.Names}} {{.Mounts}}' | grep -i caddy | awk '{print $1}' | head -1 || true)"
         if [ -n "$caddy_c" ]; then
           docker restart "$caddy_c" >/dev/null; sleep 6
-          if [ "$(docker inspect -f '{{.State.Running}}' "$caddy_c")" = true ] && ! docker logs --since 10s "$caddy_c" 2>&1 | grep -qi 'error.*adapt\|Error: '; then
+          clog="$(docker logs --since 10s "$caddy_c" 2>&1 || true)"
+          if [ "$(docker inspect -f '{{.State.Running}}' "$caddy_c")" = true ] && ! grep -qi 'error.*adapt\|Error: ' <<<"$clog"; then
             ok "Added $name to Caddy and restarted it"
             url="https://$name"
           else
