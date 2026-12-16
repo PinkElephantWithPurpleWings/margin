@@ -41,3 +41,5 @@ export function hlColor(key) { return HL_LIGHT[key] || HL_LIGHT.ink; }
 export function hlLayerAlpha() { return isDark() ? 0.42 : 1; }
 export function inkColor(c) { return c || pal().ink; }
 export function hlBlend() { return isDark() ? 'source-over' : 'darken'; }
+// notebook cover thumbnails are kept per theme, so every cover matches the current one
+export function coverKey(nbId) { return 'thumb:' + nbId + (isDark() ? ':d' : ':l'); }

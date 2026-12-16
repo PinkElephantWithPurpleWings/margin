@@ -20,7 +20,9 @@ export async function uploadFiles(folderId, files) {
   try {
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
-      ids.push(await createFile(folderId, f, x => pr.set((i + x) / files.length, `Uploading ${f.name}`)));
+      const fid = await createFile(folderId, f, x => pr.set((i + x) / files.length, `Uploading ${f.name}`));
+      ids.push(fid);
+      if (isPdf(f)) setTimeout(() => import('./pdfdoc.js').then(m => m.pdfText(fid)).catch(() => {}), 2000);
     }
   } finally { pr.done(); }
   toast(files.length === 1 ? 'Uploaded' : `Uploaded ${files.length} files`);

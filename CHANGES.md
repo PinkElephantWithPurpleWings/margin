@@ -1,5 +1,35 @@
 # Margin — changes
 
+## 1.2.0
+
+**Server change: run the install command once** (Settings → Updates shows it). Needed for the Claude relay change.
+
+Claude relay
+- **Subfolders work.** Files Claude puts in folders inside your Drive inbox now arrive, in the same folders inside **From Claude** (a top folder named "Claude" is skipped, since it would only repeat the name). Before, only files sitting directly in the inbox were picked up.
+
+Safer
+- **Swiping a slide away asks first:** let go, then tap **Delete**. The Undo after deleting brings back that slide, even if you wrote something since.
+- **Recently deleted pages** (notebook ⋯ menu): slides and pages you deleted in the last 30 days, with their notes, back in one tap.
+- **You can always see whether your notes are saved:** the sidebar says Synced / Offline · 3 waiting / Sync problem in words, and the notebook shows its status and page number at every screen size.
+- Errors are plain sentences with a next step; the technical text is behind **Details**.
+
+Writing
+- **One-row toolbar** by default: tools, colours and size. Zoom, **Clear page** and **Draw with finger** are in the toolbar's handle menu. Want the second row back? Settings → Writing → Two-row toolbar, or the handle menu.
+- On an upright iPad the toolbar shows icons only, so the page starts much higher.
+- **Import** moved from floating over the page to the top bar. A small mark on the selected pen, highlighter or Clip shows a second tap opens more.
+- Page headers use one numbering: "Page 3 of 5 · Homework.pdf p.1". Dashed lines on endless pages say "PDF page break".
+
+Finding things
+- **Search reads the text on your PDFs and slides** ("longitudinal" finds Lecture 7, slide 2) and says plainly when nothing matches.
+- Folders sort by **Last modified** by default, with a sort button that says what it's sorting by.
+- **Jump back in** on Home includes starred notebooks.
+
+iPad and keyboard
+- A **New** button at the bottom right when the sidebar is hidden (upright iPad).
+- Bigger tap areas for small buttons, easier-to-read faint text, cover colours with names and swatches, and a **PDF to write on (homework)** entry in New.
+- Menus close with Escape and when you move to another screen; arrow keys move through them. Cards open with Enter; dialogs keep keyboard focus inside.
+- Respects "Reduce motion".
+
 ## 1.1.2
 
 - **Fixed: writing got laggy on long pages.** Each page used to be drawn on four canvases as tall as the whole page; on an iPad an endless page several pages long used hundreds of MB and every stroke crawled. Long pages now only draw the part on screen (plus a margin) and the canvases move along as you scroll.

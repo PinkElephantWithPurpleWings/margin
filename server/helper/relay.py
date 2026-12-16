@@ -1,6 +1,7 @@
 """Claude → Margin relay through one Google Drive folder.
 
 Claude (with its Google Drive connector) saves files into a folder you choose, e.g. "Margin Inbox".
+Subfolders count too: their files arrive in the same folders inside Margin's "From Claude".
 You share ONLY that folder with a Google "service account" (a robot account that has no access to anything
 else). Every few minutes the helper lists that folder, downloads new or changed files onto the hard drives
 (blobs.py) and the app adds them to Margin ("From Claude" folder). A changed file becomes a new version of
@@ -30,6 +31,8 @@ CONF = os.path.join(DIR, "config.json")
 STATE = os.path.join(DIR, "state.json")
 EVERY = int(os.environ.get("RELAY_MINUTES", "3")) * 60
 MAX_FILE = 200 * 1024 * 1024
+MAX_DEPTH = 8        # subfolders inside subfolders, at most this deep
+MAX_FOLDERS = 500    # folders looked at per check
 GOOGLE_PDF = {
     "application/vnd.google-apps.document": "application/pdf",
     "application/vnd.google-apps.presentation": "application/pdf",
@@ -208,22 +211,38 @@ def poll():
         known = s.setdefault("items", {})
         try:
             key, fid = c["key"], c["folder"]
-            q = urllib.parse.quote(f"'{fid}' in parents and trashed=false")
-            found, page = [], ""
-            while True:
-                j = gapi(key, "https://www.googleapis.com/drive/v3/files?q=" + q + "&pageSize=200&supportsAllDrives=true"
-                         "&includeItemsFromAllDrives=true&fields=nextPageToken,files(id,name,mimeType,modifiedTime,size)" + page)
-                found += j.get("files", [])
-                if not j.get("nextPageToken"):
-                    break
-                page = "&pageToken=" + urllib.parse.quote(j["nextPageToken"])
+
+            def listing(folder):
+                q = urllib.parse.quote(f"'{folder}' in parents and trashed=false")
+                out, page = [], ""
+                while True:
+                    j = gapi(key, "https://www.googleapis.com/drive/v3/files?q=" + q + "&pageSize=200&supportsAllDrives=true"
+                             "&includeItemsFromAllDrives=true&fields=nextPageToken,files(id,name,mimeType,modifiedTime,size)" + page)
+                    out += j.get("files", [])
+                    if not j.get("nextPageToken"):
+                        return out
+                    page = "&pageToken=" + urllib.parse.quote(j["nextPageToken"])
+
+            # walk the folder and its subfolders; each file remembers the folders above it
+            found, todo, seen = [], [(fid, [])], {fid}
+            while todo and len(seen) <= MAX_FOLDERS:
+                folder, path = todo.pop(0)
+                for f in listing(folder):
+                    if f.get("mimeType") == "application/vnd.google-apps.folder":
+                        if f["id"] not in seen and len(path) < MAX_DEPTH:
+                            seen.add(f["id"])
+                            todo.append((f["id"], path + [[f["id"], f["name"]]]))
+                    else:
+                        f["path"] = path
+                        found.append(f)
             for f in found:
                 mime = f.get("mimeType", "")
-                if mime == "application/vnd.google-apps.folder" or (mime.startswith("application/vnd.google-apps.") and mime not in GOOGLE_PDF):
+                if mime.startswith("application/vnd.google-apps.") and mime not in GOOGLE_PDF:
                     continue
                 old = known.get(f["id"])
                 if old and old.get("rev") == f.get("modifiedTime"):
                     old["name"] = old.get("name") or f["name"]
+                    old["path"] = f["path"]
                     continue
                 if int(f.get("size") or 0) > MAX_FILE:
                     continue
@@ -239,7 +258,7 @@ def poll():
                         if pdf:
                             data, mime, name = pdf, "application/pdf", name.rsplit(".", 1)[0] + ".pdf"
                 ch = blobs.save_stream(data)
-                known[f["id"]] = {"name": name, "mime": mime, "size": len(data), "rev": f.get("modifiedTime"),
+                known[f["id"]] = {"name": name, "mime": mime, "size": len(data), "rev": f.get("modifiedTime"), "path": f["path"],
                                   "ch": ch, "seen": int(time.time() * 1000), "changed": bool(old)}
                 print(f"[relay] {'updated' if old else 'new'}: {name}")
             s.update(last=time.time(), error=None)

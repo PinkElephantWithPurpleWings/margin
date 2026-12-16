@@ -1,6 +1,7 @@
 // Claude → Margin relay (app side). The server's helper watches one Google Drive folder and keeps the
 // files on its hard drives; this adds them to the "From Claude" folder. A changed file becomes a new
-// version of the same Margin file, so anything you wrote on it stays.
+// version of the same Margin file, so anything you wrote on it stays. Subfolders in Drive become the same
+// subfolders inside "From Claude".
 import { idx, create, setFileVersion, pieceVersion, serverFilesOn, patch } from './store.js';
 import { toast } from './ui.js';
 
@@ -29,6 +30,27 @@ async function inbox() {
   return FOLDER;
 }
 
+// The Drive folders above a file, made inside "From Claude" (same ids on every device, so no duplicates).
+// A top folder called "Claude" is skipped: inside "From Claude" it would only repeat the name.
+async function folderFor(path) {
+  let parent = await inbox();
+  const list = (path || []).filter((x, i) => !(i === 0 && /^claude$/i.test(String(x[1]).trim())));
+  for (const [id, name] of list) {
+    const fid = fileIdFor(id), f = idx.folders.get(fid);
+    if (!f) {
+      try { await create('folder', { name, cname: name, parent, star: false, trashedAt: null, claude: true }, fid); } catch (e) { if (e.status !== 409) throw e; }
+    } else {
+      const ch = {};
+      if (f.trashedAt) ch.trashedAt = null;
+      // renamed in Drive, and you haven't renamed it in Margin: follow Drive
+      if (f.cname !== name && (f.name === f.cname || !f.cname)) { ch.name = name; ch.cname = name; }
+      if (Object.keys(ch).length) await patch(f._id, ch);
+    }
+    parent = fid;
+  }
+  return parent;
+}
+
 export async function relayTick({ quiet = false } = {}) {
   if (busy || !serverFilesOn()) return 0;
   busy = true;
@@ -41,16 +63,19 @@ export async function relayTick({ quiet = false } = {}) {
       if (!it.ch || !it.ch.length) continue;
       const fid = fileIdFor(it.id), f = idx.files.get(fid);
       const piece = { name: it.name, ch: it.ch, size: it.size, mime: it.mime };
+      const dir = await folderFor(it.path);
       if (!f) {
-        const parent = await inbox();
         try {
-          await create('file', { name: it.name, parent, mime: it.mime, size: it.size, cur: pieceVersion(piece), vers: [], star: false, trashedAt: null,
-            claude: { id: it.id, rev: it.rev, kind: 'added', at: Date.now() } }, fid);
+          await create('file', { name: it.name, parent: dir, mime: it.mime, size: it.size, cur: pieceVersion(piece), vers: [], star: false, trashedAt: null,
+            claude: { id: it.id, rev: it.rev, kind: 'added', at: Date.now(), dir } }, fid);
           added++;
         } catch (e) { if (e.status !== 409) throw e; }
       } else if (f.claude && f.claude.rev !== it.rev && !f.trashedAt) {
-        await setFileVersion(fid, piece, { claude: { id: it.id, rev: it.rev, kind: 'updated', at: Date.now() } });
+        await setFileVersion(fid, piece, { claude: { id: it.id, rev: it.rev, kind: 'updated', at: Date.now(), dir: f.claude.dir || dir } });
         updated++;
+      } else if (f.claude && !f.trashedAt && (f.claude.dir || FOLDER) !== dir && (f.parent || 'root') === (f.claude.dir || FOLDER)) {
+        // moved to another folder in Drive (and not moved by you in Margin): move it here too
+        await patch(f._id, { parent: dir, claude: Object.assign({}, f.claude, { dir }) });
       }
     }
     if (!quiet && (added || updated)) toast(`Claude ${added ? `added ${added} file${added > 1 ? 's' : ''}` : ''}${added && updated ? ' and ' : ''}${updated ? `updated ${updated}` : ''}`, 3500);

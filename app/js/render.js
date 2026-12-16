@@ -259,9 +259,9 @@ export function drawBackground(g, page, regions, W, H, opts = {}) {
     const L = PAGE_SIZES.letter, end = H / W - 0.04;
     g.save(); g.strokeStyle = P.muted; g.globalAlpha = 0.45; g.lineWidth = 1 / scale; g.setLineDash([3 / scale, 6 / scale]);
     g.fillStyle = P.muted; g.font = `${10.5 / scale}px system-ui, sans-serif`; g.textAlign = 'right';
-    for (let y = L, n = 2; y < end; y += L, n++) {
+    for (let y = L; y < end; y += L) {
       g.beginPath(); g.moveTo(0, y * W); g.lineTo(W, y * W); g.stroke();
-      g.fillText('page ' + n, W - 8 / scale, y * W - 4 / scale);
+      g.fillText('PDF page break', W - 8 / scale, y * W - 4 / scale);
     }
     g.restore();
   }

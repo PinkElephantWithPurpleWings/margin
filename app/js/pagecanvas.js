@@ -1013,7 +1013,7 @@ export class PageView {
     const w = this.el.clientWidth, v = Math.abs(sw.dx) / Math.max(1, performance.now() - sw.t);
     const go = Math.abs(sw.dx) > w * 0.33 || (v > 1.1 && Math.abs(sw.dx) > w * 0.18);
     this.el.classList.remove('swipe-armed');
-    if (go) this.ed.swipeDelete(this, Math.sign(sw.dx));
+    if (go) this.ed.swipeAsk(this, Math.sign(sw.dx));
     else this.swipeReset();
   }
   swipeCancel() { if (this.sw && this.sw.active) this.swipeReset(); this.sw = null; }

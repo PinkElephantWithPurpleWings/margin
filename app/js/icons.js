@@ -26,6 +26,7 @@ const P = {
   chevU: 'M5 15l7-7 7 7',
   back: 'M19 12H5M11 6l-6 6 6 6',
   menu: 'M4 7h16M4 12h16M4 17h16',
+  sort: 'M7 4v16M4 7l3-3 3 3M17 20V4M14 17l3 3 3-3',
   more: 'M5 12h.01M12 12h.01M19 12h.01',
   moreV: 'M12 5h.01M12 12h.01M12 19h.01',
   folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z',

@@ -10,7 +10,7 @@ import { Editor } from './editor.js';
 import { Viewer } from './viewer.js';
 import { start as startSync, syncConfig, sync } from './sync.js';
 import { signIn, onServer, shouldAsk } from './signin.js';
-import { dialog, progress, toast } from './ui.js';
+import { dialog, progress, toast, closeMenu, errSnack } from './ui.js';
 import './theme.js';
 
 class App {
@@ -84,15 +84,17 @@ class App {
       e.preventDefault(); this.go(a.getAttribute('href'));
     });
     // errors after startup: tell the user instead of silently doing nothing
-    const oops = m => { if (!m || /ResizeObserver loop/i.test(m)) return; console.error(m); toast('Something went wrong: ' + m, 5000); };
-    window.addEventListener('error', e => oops(e.message));
-    window.addEventListener('unhandledrejection', e => oops((e.reason && e.reason.message) || String(e.reason)));
+    const oops = e => { const m = String((e && e.message) || e || ''); if (!m || /ResizeObserver loop/i.test(m)) return; errSnack(e); };
+    window.addEventListener('error', e => oops(e.error || e.message));
+    window.addEventListener('unhandledrejection', e => oops(e.reason));
     document.addEventListener('keydown', e => { if (this.screen === this.drive) this.drive.key(e); if (e.key === '?' && !e.target.closest('input,textarea')) this.shortcutsHelp(); });
     splash.classList.add('gone'); setTimeout(() => splash.remove(), 400);
     this.route();
     if (!this.demo) this.tips();
     else if (memoryOnly) setTimeout(() => toast('This browser blocks storage here, so the demo runs in memory. Changes reset when you reload.', 6000), 800);
     if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(e => console.warn('sw', e));
+    // read the text on PDFs and slides in the background, so search can find it
+    setTimeout(() => import('./pdfdoc.js').then(m => m.indexAllPdfs()).catch(() => {}), 12000);
     window.app = this; // handy for debugging
   }
   // Navigation. Normally the screen lives in the address (#/nb/…) so back/forward and bookmarks work.
@@ -123,6 +125,7 @@ class App {
     return { view: a };
   }
   async route() {
+    closeMenu();
     const r = this.parse();
     const key = this.where();
     if (this.history[this.history.length - 1] !== key) this.history.push(key);

@@ -5,7 +5,7 @@ import { sync, syncConfig, login, logout, syncNow } from './sync.js';
 import { themePref, setThemePref } from './theme.js';
 import { setting, setSetting, tool, setFinger } from './tools.js';
 import { stats, purgeTrash, getDBName, serverFilesOn } from './store.js';
-import { toast, confirmDlg } from './ui.js';
+import { toast, confirmDlg, friendly } from './ui.js';
 import { helperUrl } from './importer.js';
 import { versionInfo, showUpdate } from './updates.js';
 
@@ -31,12 +31,12 @@ export function renderSettings(c, app) {
     const cfg = syncConfig(), st = sync.state;
     if (app.demo) { syncBox.appendChild(h('p.set-sub', 'This is the demo. It never syncs and never touches your real notes.')); return; }
     if (cfg) {
-      const label = { synced: 'Synced', syncing: 'Syncing…', offline: `Offline${st.pending ? ` · ${st.pending} changes waiting` : ''}`, error: 'Error — retrying', auth: 'Signed out', off: 'Off' }[st.status] || st.status;
+      const label = { synced: 'Synced', syncing: 'Syncing…', offline: `Offline${st.pending ? ` · ${st.pending} changes waiting` : ''}`, error: 'Sync problem · retrying', auth: 'Signed out', off: 'Off' }[st.status] || st.status;
       syncBox.append(
         h('div.sync-state', h('span.sync-dot', { 'data-kind': { synced: 'ok', syncing: 'busy', offline: 'warn', error: 'err', auth: 'warn' }[st.status] || 'local' }), h('b', label), st.last ? h('small', ' · last synced ' + fmtWhen(st.last)) : null),
         h('div.set-kv', h('span', 'Server'), h('code', cfg.url)),
         h('div.set-kv', h('span', 'Signed in as'), h('code', cfg.user)),
-        st.error ? h('p.err-text', st.error) : null,
+        st.error ? h('p.err-text', friendly(st.error)) : null,
         h('div.set-acts', h('button.btn.sm', { onclick: () => { syncNow(); toast('Syncing'); } }, icon('refresh', 16), 'Sync now'),
           h('button.btn.sm', { onclick: async () => { if (await confirmDlg('Sign out of sync?', 'Your notes stay on this device. They just stop syncing until you sign in again.', { ok: 'Sign out' })) { await logout(); renderSync(); } } }, 'Sign out')),
       );
@@ -51,15 +51,15 @@ export function renderSettings(c, app) {
     const go = h('button.btn.primary', { onclick: async () => {
       err.textContent = ''; go.disabled = true; go.textContent = 'Connecting…';
       try { await login(u.value, n.value.trim(), p.value); p.value = ''; toast('Connected — syncing'); renderSync(); }
-      catch (e) { err.textContent = e.message; } finally { go.disabled = false; go.textContent = 'Connect'; }
+      catch (e) { err.textContent = friendly(e); } finally { go.disabled = false; go.textContent = 'Connect'; }
     } }, 'Connect');
     p.addEventListener('keydown', e => { if (e.key === 'Enter') go.click(); });
     return h('div.sync-form', h('label.lbl', 'Database address'), u, h('div.two', h('div', h('label.lbl', 'Username'), n), h('div', h('label.lbl', 'Password'), p)), err, go,
-      h('p.set-sub', 'Your password is only sent to your own server to start a session. It is not stored on this device. Use the address from the server guide (Tailscale must be on).'));
+      h('p.set-sub', 'Your password only goes to your own server to sign in. It is not stored on this device. Use the address from the server guide, with Tailscale turned on.'));
   };
   renderSync();
   const off = sync.on('status', () => { if (wrap.isConnected) renderSync(); else off(); });
-  sec('Sync', 'Two-way live sync with CouchDB on your home server. Everything is saved on this device first, so it keeps working offline.', syncBox);
+  sec('Sync', 'Keeps your notes the same on your iPad and PC through your server. Everything is saved on this device first, so it keeps working offline.', syncBox);
 
   // ---- Claude relay + server storage (need the server helper, version 3+) ----
   if (serverFilesOn()) {
@@ -118,19 +118,19 @@ export function renderSettings(c, app) {
 
   // ---- writing ----
   sec('Writing', null,
-    toggle('Draw with finger', 'Off: finger scrolls and only Apple Pencil / stylus / mouse writes (palm rejection). Also in the toolbar.', () => tool().finger, setFinger),
+    toggle('Draw with finger', 'Off: finger scrolls and only Apple Pencil / stylus / mouse writes (palm rejection). Also in the toolbar’s handle menu.', () => tool().finger, setFinger),
     select('Pencil pressure', 'How hard you need to press for thick lines with Apple Pencil.', [['light', 'Light touch'], ['medium', 'Medium'], ['firm', 'Firm']], () => setting('pressure') || 'medium', v => setSetting('pressure', v)),
     toggle('Hold to make a shape', 'Draw a line, circle, box or triangle and keep the pen still for half a second to straighten it.', () => setting('holdShape'), v => setSetting('holdShape', v)),
     toggle('Auto-extend pages', 'When you write near the bottom of a stretchy page or notes pad, it grows by itself.', () => setting('autoExtend'), v => setSetting('autoExtend', v)),
     toggle('Two-finger tap to undo', 'Three-finger tap redoes. Double-tap with one finger switches pen ↔ eraser.', () => setting('twoFingerUndo'), v => setSetting('twoFingerUndo', v)),
-    toggle('Swipe slides away to delete', 'In slide decks, swipe a slide sideways with one finger to delete it and its notes. Undo is offered right away.', () => setting('swipeDelete'), v => setSetting('swipeDelete', v)),
+    toggle('Swipe slides away to delete', 'In slide decks, swipe a slide sideways, then tap Delete to remove it and its notes. Deleted slides can come back from the notebook’s ⋯ menu → Recently deleted pages.', () => setting('swipeDelete'), v => setSetting('swipeDelete', v)),
+    toggle('Two-row toolbar', 'Off: one row with tools, colours and size. Zoom, Clear page and Draw with finger are in the toolbar’s handle menu. On: they get their own row.', () => setting('toolbarRows') === 2, v => setSetting('toolbarRows', v ? 2 : 1)),
     select('Default paper for new notebooks', null, [['ruled', 'Ruled'], ['grid', 'Grid'], ['dots', 'Dots'], ['blank', 'Blank'], ['cornell', 'Cornell']], () => setting('defaultTemplate'), v => setSetting('defaultTemplate', v)),
   );
 
   // ---- slides ----
   const hu = h('input.inp', { value: localStorage.getItem('nd.helper') || '', placeholder: helperUrl() || 'https://notes.yourdomain.com/helper' });
   hu.addEventListener('change', () => { if (hu.value.trim()) localStorage.setItem('nd.helper', hu.value.trim()); else localStorage.removeItem('nd.helper'); toast('Saved'); });
-  sec('PowerPoint conversion', 'PowerPoint files are turned into PDF by the helper container on your server (LibreOffice). Leave empty to use the default next to your sync server.', h('label.lbl', 'Helper address'), hu);
 
   // ---- updates ----
   const ub = h('div.set-upd', h('div.set-kv', h('span', 'This version'), h('b.upd-cur', '…')), h('div.upd-st', ''));
@@ -154,24 +154,27 @@ export function renderSettings(c, app) {
   const st = h('div.set-storage', 'Checking…');
   sec('Storage on this device', null, st,
     h('div.set-acts', h('button.btn.sm', { onclick: async () => { const n = await purgeTrash({ olderThanDays: 30 }); toast(n ? `Removed ${n} old item${n === 1 ? '' : 's'}` : 'Nothing older than 30 days in the trash'); } }, 'Clean up old trash')));
+  const adv = h('div.set-adv-b');
   stats().then(s => {
     clear(st);
     st.append(
       h('div.set-kv', h('span', 'Used'), h('b', s.est ? fmtSize(s.est.usage) : '?')),
-      h('div.set-kv', h('span', 'Available to this app'), h('b', s.est ? fmtSize(s.est.quota) : '?')),
-      h('div.set-kv', h('span', 'Records'), h('b', String(s.docs))),
-      h('div.set-kv', h('span', 'Protected from browser clean-up'), h('b', s.persisted ? 'Yes' : 'Not yet — add the app to your Home Screen')),
-      h('div.set-kv', h('span', 'Database'), h('code', getDBName())),
+      h('div.set-kv', h('span', 'Free for Margin'), h('b', s.est ? fmtSize(s.est.quota) : '?')),
+      h('div.set-kv', h('span', 'Safe from the browser deleting it'), h('b', s.persisted ? 'Yes' : 'Not yet: add Margin to your Home Screen')),
     );
+    adv.prepend(h('div.set-kv', h('span', 'Saved items'), h('b', String(s.docs))), h('div.set-kv', h('span', 'Database name'), h('code', getDBName())));
   });
+  // rarely needed: tucked away
+  adv.append(h('label.lbl', 'PowerPoint helper address'), hu, h('p.set-sub', 'PowerPoint files are turned into PDFs by a helper on your server. Leave this empty to use the one next to your sync server.'));
+  wrap.appendChild(h('details.set-sec.set-adv', h('summary', h('h3', 'Advanced')), adv));
 
   sec('Help', null,
     h('div.set-acts',
-      h('button.btn.sm', { onclick: () => app.shortcutsHelp() }, icon('keyboard', 16), 'Keyboard shortcuts & gestures'),
+      h('button.btn.sm', { onclick: () => app.shortcutsHelp() }, icon('keyboard', 16), 'Gestures & shortcuts'),
       h('button.btn.sm', { onclick: () => app.tips(true) }, icon('info', 16), 'Show tips again'),
       app.demo ? h('a.btn.sm', { href: './' }, 'Leave demo') : h('a.btn.sm', { href: '?demo' }, 'Open the demo'),
     ),
-    h('p.set-sub', 'Margin · version 1.0 · your notes never leave your devices and your own server.'));
+    h('p.set-sub', 'Your notes never leave your devices and your own server.'));
 }
 
 function defaultUrl() {

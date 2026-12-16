@@ -5,8 +5,8 @@ import * as store from './store.js';
 import { idx, idOf, ev, pagesOf, patch, patchMany, putNew, putNewMany, loadInk, addPage, duplicatePage, snapshotPage, listSnapshots, putBlob, getBlob } from './store.js';
 import { PageView } from './pagecanvas.js';
 import { tools, tool, setMode, setColor, setWidth, setFinger, addCustomColor, MODE_LABEL, setting, setSetting, toggleEraser, setHlWidth, setPenStyle, setGlowColor, setCombo, saveCombo, removeCombo, setClipShape, PEN_STYLES, GLOW_COMBOS, GLOW_COLORS } from './tools.js';
-import { PEN, theme, pal, isDark } from './theme.js';
-import { toast, snack, menu, closeMenu, dialog, confirmDlg, promptText, choose, progress } from './ui.js';
+import { PEN, theme, pal, isDark, coverKey } from './theme.js';
+import { toast, snack, errSnack, menu, closeMenu, dialog, confirmDlg, promptText, choose, progress } from './ui.js';
 import { renderPageTo, regionsOf, pageHeight, PAGE_SIZES, isStretch, regionAt, penFactor, GLOW as GLOW_W } from './render.js';
 import { renderPdfPage, anyRendered, imageFromBlob, pdfOf, pageAspects } from './pdfdoc.js';
 import { sync } from './sync.js';
@@ -36,12 +36,15 @@ export class Editor {
     const nb = this.nb;
     this.titleEl = h('button.ed-title', { title: 'Rename', onclick: () => this.rename() }, nb.name);
     this.pageInd = h('span.ed-pageind');
+    this.statusEl = h('span.tb-status', { role: 'status' });
     this.top = h('header.ed-top',
       h('button.icon-btn', { 'aria-label': 'Back', title: 'Back', onclick: () => this.app.back() }, icon('back')),
       this.titleEl,
       h('div.grow'),
+      this.statusEl,
       this.pageInd,
       h('button.icon-btn', { title: 'Pages', 'aria-label': 'Pages', onclick: () => this.togglePanel() }, icon('pages')),
+      nb.kind === 'notes' ? h('button.ed-imp', { title: 'Import a file (PDF, picture, PowerPoint) after the page you are on', onclick: () => this.insertFile() }, icon('upload', 18), h('span.ed-imp-l', 'Import')) : null,
       nb.kind === 'notes' ? h('button.icon-btn', { title: 'Add page', 'aria-label': 'Add page', onclick: e => this.addPageMenu(e.currentTarget) }, icon('plus')) : null,
       h('button.icon-btn', { title: 'Export PDF', 'aria-label': 'Export', onclick: () => this.exportPdf() }, icon('export')),
       h('button.icon-btn', { title: 'More', 'aria-label': 'More', onclick: e => this.moreMenu(e.currentTarget) }, icon('more')),
@@ -57,8 +60,6 @@ export class Editor {
     this.toolbar = this.buildToolbar();
     this.mini = h('button.ed-mini', { title: 'Show toolbar', onclick: () => this.showToolbar(true) }, icon('pen', 22));
     const body = h('div.ed-body', this.panel, h('div.ed-main', this.strip, this.scroller));
-    // always-there Import button: puts a file (homework, handout…) after the page you're looking at
-    if (this.nb.kind === 'notes') body.appendChild(h('button.ed-import', { title: 'Import a file (PDF, picture, PowerPoint) after this page', onclick: () => this.insertFile() }, icon('upload', 18), h('span', 'Import')));
     this.penDot = h('div.pen-hover');
     this.el.append(this.top, this.toolbar, body, this.mini, this.selMenu, this.penDot);
     const dock = localStorage.getItem('nd.tbDock');
@@ -182,11 +183,10 @@ export class Editor {
         h('button.pg-hbtn', { title: 'Slide options', onclick: e => this.pageMenu(pv, e.currentTarget) }, icon('more', 18)),
       );
     } else {
-      const label = p.doc ? `Page ${p.doc.p || 1}` : `Page ${n}`;
       const file = p.doc && this.nb.kind === 'notes' ? idx.files.get(p.doc.f) : null;
       head.append(
-        h('span.pg-num', label), file ? h('span.pg-src', file.name) : total ? h('span.pg-src', `of ${total}`) : '', h('div.grow'),
-        p.doc ? h('button.pg-hbtn.txt', { title: 'Add writing space inside this page (tap where it goes)', onclick: () => this.armGap(pv) }, icon('plus', 16), 'Space') : '',
+        h('span.pg-num', `Page ${n}`), h('span.pg-src', `of ${total}` + (file ? ` · ${file.name} p.${p.doc.p || 1}` : '')), h('div.grow'),
+        p.doc ? h('button.pg-hbtn.txt', { title: 'Add writing space inside this page (tap where it goes)', onclick: () => this.armGap(pv) }, icon('plus', 16), 'Writing space') : '',
         this.firstOfFile(pv) ? h('button.pg-hbtn.txt', { title: 'Fold this file into one bar', onclick: () => this.setCollapsed(p.doc.f, true) }, icon('minus', 16), 'Collapse') : '',
         h('button.pg-hbtn' + (p.bm ? '.on' : ''), { title: 'Bookmark', onclick: () => this.commitPage(pv, { bm: !!p.bm }, { bm: !p.bm }, 'Bookmark') }, icon('bookmark', 17)),
         h('button.pg-hbtn', { title: 'Page options', onclick: e => this.pageMenu(pv, e.currentTarget) }, icon('more', 18)),
@@ -230,7 +230,7 @@ export class Editor {
   }
   addPageMenu(anchor) {
     menu(anchor, [
-      { label: 'Insert a file (PDF, picture, PowerPoint)…', icon: 'upload', onClick: () => this.insertFile() },
+      { label: 'Import a file here (PDF, picture, PowerPoint)…', icon: 'upload', onClick: () => this.insertFile() },
       { sep: true },
       { title: 'Add page with template' },
       ...TEMPLATES.map(([k, l]) => ({ label: l, icon: 'template', onClick: () => this.addNotesPage(null, k) })),
@@ -307,42 +307,55 @@ export class Editor {
   // ---------------- toolbar ----------------
   buildToolbar() {
     const tb = h('footer.tb');
-    const btn = (k, ic, label, title) => h('button.tb-tool', { 'data-tool': k, title: title || label, onclick: e => {
+    const btn = (k, ic, label, title) => h('button.tb-tool', { 'data-tool': k, 'data-more': ['pen', 'glow', 'hl', 'clip'].includes(k) ? '1' : null, title: title || label, onclick: e => {
       // tap the pen, glow pen or highlighter again to open its size / style / colour settings
       if ((k === 'pen' || k === 'glow' || k === 'hl') && tool().mode === k) { this.penPanel(e.currentTarget); return; }
       // tap Clip again to switch between a box and a freehand loop
       if (k === 'clip' && tool().mode === 'clip') { const f = tool().clipShape === 'free' ? 'box' : 'free'; setClipShape(f); toast(f === 'free' ? 'Clip: draw a loop' : 'Clip: drag a box', 1000); return; }
       setMode(k);
       if (k === 'clip') toast(tool().clipShape === 'free' ? 'Clip: draw a loop around it' : 'Clip: drag a box around it (tap Clip again for a loop)', 1800);
+      if ((k === 'pen' || k === 'glow' || k === 'hl') && !localStorage.getItem('nd.hint.tapAgain')) { localStorage.setItem('nd.hint.tapAgain', '1'); toast('Tip: tap it again for size, style and colours', 2600); }
     } }, icon(ic, 20), h('span.tb-l', label));
-    this.statusEl = h('span.tb-status');
     this.undoBtn = h('button.tb-tool', { title: 'Undo (Ctrl+Z, two-finger tap)', onclick: () => this.undo() }, icon('undo', 20), h('span.tb-l', 'Undo'));
     this.redoBtn = h('button.tb-tool', { title: 'Redo (Ctrl+Shift+Z, three-finger tap)', onclick: () => this.redo() }, icon('redo', 20), h('span.tb-l', 'Redo'));
     const grip = h('button.tb-grip', { title: 'Drag to move the toolbar (top, bottom or sides). Tap for options.', 'aria-label': 'Move toolbar', onpointerdown: e => this.dragToolbar(e) }, icon('move', 18));
     const row1 = h('div.tb-row',
-      grip, this.statusEl,
+      grip,
       btn('pen', 'pen', 'Pen'), btn('glow', 'glow', 'Glow pen', 'Glow pen: writing with a soft highlight behind it'), btn('hl', 'hl', 'Highlight'), btn('eraser', 'eraser', 'Eraser'), btn('serase', 'serase', 'Stroke erase'),
       btn('lasso', 'lasso', 'Lasso'), btn('clip', 'crop', 'Clip', 'Clip: box or loop part of a file to copy it and move it'), btn('text', 'text', 'Text'),
       h('button.tb-tool', { title: 'Insert image', onclick: () => this.insertImage() }, icon('image', 20), h('span.tb-l', 'Image')),
       h('span.tb-sep'), this.undoBtn, this.redoBtn,
     );
+    this.oneSep = h('span.tb-sep');
     this.swatches = h('div.tb-sw');
     this.widthBtn = h('button.tb-mini.tb-size', { title: 'Size, style and colours', onclick: e => this.widthMenu(e.currentTarget) });
     this.zl = h('button.tb-mini.zl', { title: 'Reset zoom', onclick: () => this.active && this.active.resetZoom() }, '100%');
-    this.clearBtn = h('button.tb-mini', { onclick: () => this.clearTap() }, 'Clear');
+    this.clearBtn = h('button.tb-mini', { title: 'Remove everything you wrote on the page you are on (tap twice)', onclick: () => this.clearTap() }, 'Clear page');
     this.fingerChk = h('input', { type: 'checkbox', onchange: e => setFinger(e.target.checked) });
     this.pasteBtn = h('button.tb-mini', { title: 'Paste', onclick: () => this.pasteHere() }, icon('paste', 18), 'Paste');
-    const row2 = h('div.tb-row',
-      this.swatches, this.widthBtn, h('span.tb-sep'),
+    this.colorGrp = h('div.tb-grp', this.swatches, this.widthBtn);
+    const row2 = h('div.tb-row.tb-row2',
+      h('span.tb-sep.tb-sep2'),
       h('button.tb-mini', { title: 'Zoom out', onclick: () => this.active && this.active.zoomCenter(this.active.v.s / 1.5) }, '−'),
       this.zl,
       h('button.tb-mini', { title: 'Zoom in', onclick: () => this.active && this.active.zoomCenter(this.active.v.s * 1.5) }, '+'),
-      h('span.tb-sep'), this.clearBtn, h('label.tb-chk', this.fingerChk, 'Finger'), this.pasteBtn,
+      h('span.tb-sep'), this.clearBtn, h('label.tb-chk', { title: 'On: your finger draws too (palm rejection off)' }, this.fingerChk, 'Draw with finger'), this.pasteSlot = h('span.tb-grp'),
       h('div.grow'),
       h('button.tb-mini', { title: 'Hide toolbar', onclick: () => this.showToolbar(false) }, 'Hide'),
     );
+    this.row1 = row1; this.row2 = row2;
     tb.append(row1, row2);
+    this.applyRows(true);
     return tb;
+  }
+  // one row by default (tools, colours, size); Settings → Writing can bring back the second row
+  applyRows(first = false) {
+    const two = setting('toolbarRows') === 2;
+    if (two) { this.row2.prepend(this.colorGrp); this.pasteSlot.appendChild(this.pasteBtn); this.oneSep.remove(); }
+    else { this.row1.append(this.oneSep, this.colorGrp, this.pasteBtn); }
+    this.row2.style.display = two ? '' : 'none';
+    if (this.row1.parentNode) this.row1.parentNode.classList.toggle('two', two);
+    if (!first && this.onResize) this.onResize();
   }
   // ---- toolbar position: docked at the top (default), bottom, left or right ----
   setDock(k) {
@@ -352,8 +365,20 @@ export class Editor {
   }
   dockMenu(anchor) {
     const cur = this.el.dataset.dock;
+    const one = setting('toolbarRows') !== 2, pv = () => this.active || this.currentPage();
+    const page = one ? [
+      { sep: true }, { title: 'This page' },
+      { label: 'Zoom in', icon: 'zin', keep: false, onClick: () => { const p = pv(); if (p) p.zoomCenter(p.v.s * 1.5); } },
+      { label: 'Zoom out', icon: 'zout', onClick: () => { const p = pv(); if (p) p.zoomCenter(p.v.s / 1.5); } },
+      { label: 'Back to 100%', icon: 'resize', onClick: () => { const p = pv(); if (p) p.resetZoom(); } },
+      { label: 'Draw with finger', icon: 'hand', checked: !!tool().finger, onClick: () => { setFinger(!tool().finger); this.fingerChk.checked = !!tool().finger; toast(tool().finger ? 'Your finger draws now' : 'Finger scrolls, Pencil writes', 1400); } },
+      { label: 'Clear page…', icon: 'serase', danger: true, onClick: async () => { if (await confirmDlg('Clear this page?', 'Removes all ink, text and images from the page you are on. You can undo it.', { ok: 'Clear page', danger: true })) { this.clearBtn.dataset.arm = '1'; this.clearTap(); } } },
+    ] : [];
     menu(anchor, [{ title: 'Toolbar position' }, ...[['top', 'Top'], ['bottom', 'Bottom'], ['left', 'Left side'], ['right', 'Right side']].map(([k, l]) => ({ label: l, checked: cur === k, onClick: () => this.setDock(k) })),
-      { sep: true }, { label: 'Hide toolbar', icon: 'eye', onClick: () => this.showToolbar(false) }]);
+      ...page,
+      { sep: true },
+      { label: one ? 'Show a second row' : 'Use one row', icon: 'list', onClick: () => { setSetting('toolbarRows', one ? 2 : 1); this.applyRows(); } },
+      { label: 'Hide toolbar', icon: 'eye', onClick: () => this.showToolbar(false) }]);
   }
   dragToolbar(e) {
     if (e.button > 0) return;
@@ -509,7 +534,7 @@ export class Editor {
       const first = made[0];
       if (first) setTimeout(() => this.scrollToPage(first), 80);
       snack(`Inserted ${ars.length} page${ars.length === 1 ? '' : 's'} from “${file.name}”`, { ms: 3500 });
-    } catch (e) { pr.done(); console.error(e); snack(e.message || String(e), { kind: 'err' }); }
+    } catch (e) { pr.done(); console.error(e); errSnack(e); }
   }
 
   // ---- collapse a finished file: its pages fold into one bar ----
@@ -748,16 +773,16 @@ export class Editor {
     if (!this.statusEl) return;
     const s = sync.state;
     const map = {
-      off: ['Your work · saved on this device only', 'local'], synced: ['Your work · synced', 'ok'], syncing: ['Your work · syncing…', 'busy'],
-      offline: [`Your work · offline${s.pending ? ` (${s.pending} waiting)` : ''} · saved on this device`, 'warn'],
-      error: ['Your work · sync error, retrying', 'err'], auth: ['Your work · sign in to sync', 'warn'],
-    }[s.status] || ['Your work', ''];
-    this.statusEl.textContent = map[0]; this.statusEl.dataset.kind = map[1];
+      off: ['Saved here', 'local', 'Saved on this device. It does not sync.'], synced: ['Synced', 'ok', 'Saved and synced with your server'], syncing: ['Syncing…', 'busy', 'Sending your changes to your server'],
+      offline: [`Offline${s.pending ? ` · ${s.pending} waiting` : ''}`, 'warn', 'Saved on this device. It syncs when the server is back.'],
+      error: ['Sync problem', 'err', 'Saved on this device. Syncing failed and is retrying.'], auth: ['Sign in to sync', 'warn', 'Saved on this device. Sign in again in Settings to sync.'],
+    }[s.status] || ['', '', ''];
+    this.statusEl.textContent = map[0]; this.statusEl.dataset.kind = map[1]; this.statusEl.title = map[2];
   }
   clearTap() {
     const b = this.clearBtn;
-    if (b.dataset.arm !== '1') { b.dataset.arm = '1'; b.textContent = 'Tap again'; b.classList.add('armed'); this.clearT = setTimeout(() => { b.dataset.arm = '0'; b.textContent = 'Clear'; b.classList.remove('armed'); }, 2500); return; }
-    clearTimeout(this.clearT); b.dataset.arm = '0'; b.textContent = 'Clear'; b.classList.remove('armed');
+    if (b.dataset.arm !== '1') { b.dataset.arm = '1'; b.textContent = 'Tap again'; b.classList.add('armed'); this.clearT = setTimeout(() => { b.dataset.arm = '0'; b.textContent = 'Clear page'; b.classList.remove('armed'); }, 2500); return; }
+    clearTimeout(this.clearT); b.dataset.arm = '0'; b.textContent = 'Clear page'; b.classList.remove('armed');
     const pv = this.active || this.currentPage(); if (!pv) return;
     const ch = [];
     for (const S of pv.list) if (!S.del) ch.push({ _id: S.id, before: { del: false }, after: { del: true } });
@@ -895,7 +920,7 @@ export class Editor {
   }
   async saveCover() {
     const first = this.order[0]; if (!first) return;
-    try { const url = await this.thumbFor(first, 220); if (url) await store.localPut('thumb:' + this.nbId, { url, t: Date.now() }); } catch (e) { /* ignore */ }
+    try { const url = await this.thumbFor(first, 220); if (url) await store.localPut(coverKey(this.nbId), { url, t: Date.now() }); } catch (e) { /* ignore */ }
   }
 
   // ---------------- slide strip ----------------
@@ -1022,12 +1047,48 @@ export class Editor {
     const label = pv.page.slide ? `Slide ${pv.page.slide.p} deleted` : 'Page deleted';
     if (animate) { pv.el.classList.add('removing'); await new Promise(r => setTimeout(r, 220)); }
     pv.page = Object.assign({}, pv.page, { del: true });
-    this.pushHistory({ label: pv.page.slide ? 'Delete slide' : 'Delete page', changes: [{ _id: 'pg:' + pv.id, before: { del: false }, after: { del: true } }], pid: pv.id });
-    await patch('pg:' + pv.id, { del: true });
+    const pid = pv.id;
+    this.pushHistory({ label: pv.page.slide ? 'Delete slide' : 'Delete page', changes: [{ _id: 'pg:' + pid, before: { del: false }, after: { del: true } }], pid });
+    await patch('pg:' + pid, { del: true, delAt: Date.now() });
     this.renderPages();
-    snack(label, { action: 'Undo', onAction: () => this.undo() });
+    snack(label, { action: 'Undo', onAction: () => this.restorePages([pid]) });
+  }
+  // put deleted pages back exactly where they were (their place in the order never changes)
+  async restorePages(ids) {
+    if (!ids.length) return;
+    this.pushHistory({ label: 'Restore page', changes: ids.map(id => ({ _id: 'pg:' + id, before: { del: true }, after: { del: false } })) });
+    await patchMany(Object.fromEntries(ids.map(id => ['pg:' + id, { del: false }])));
+    this.renderPages();
+    toast(ids.length === 1 ? 'Page is back' : `${ids.length} pages are back`);
+    setTimeout(() => this.scrollToPage(ids[0]), 80);
+  }
+  deletedDlg() {
+    const month = 30 * 864e5;
+    const gone = pagesOf(this.nbId, { withDeleted: true }).filter(p => p.del && (!p.delAt || Date.now() - p.delAt < month)).sort((a, b) => (b.delAt || 0) - (a.delAt || 0));
+    const list = h('div.del-list');
+    dialog({ title: 'Recently deleted pages', body: [h('p.dlg-text', gone.length ? 'Pages and slides you deleted from this notebook in the last 30 days, with their notes. Restore puts one back where it was.' : 'Nothing was deleted from this notebook in the last 30 days.'), list], actions: [{ label: 'Done', primary: true, value: null }] });
+    for (const p of gone) {
+      const id = idOf(p._id), f = p.slide ? idx.files.get(p.slide.f) : p.doc ? idx.files.get(p.doc.f) : null;
+      const name = p.slide ? `Slide ${p.slide.p}` : p.doc ? `${f ? f.name : 'File'} p.${p.doc.p || 1}` : 'Notes page';
+      const row = h('div.del-row', h('div.del-t', h('b', name), h('small', p.delAt ? 'Deleted ' + fmtWhen(p.delAt) : 'Deleted a while ago')),
+        h('button.btn.sm', { onclick: async () => { await this.restorePages([id]); row.remove(); } }, icon('restore', 16), 'Restore'));
+      list.appendChild(row);
+    }
   }
   swipeEnabled(pv) { return this.nb.kind === 'slides' && !!pv.page.slide; }
+  // a swipe only asks; deleting takes a tap on the red button
+  swipeAsk(pv, dir) {
+    pv.swipeReset();
+    this.clearSwipeAsk();
+    const stop = e => e.stopPropagation();
+    const bar = h('div.pg-ask', { onpointerdown: stop },
+      h('span', 'Delete this slide and its notes?'),
+      h('button.btn.sm', { onclick: e => { stop(e); this.clearSwipeAsk(); } }, 'Keep'),
+      h('button.btn.sm.danger', { onclick: e => { stop(e); this.clearSwipeAsk(); this.swipeDelete(pv, dir); } }, icon('trash', 16), 'Delete'));
+    pv.el.appendChild(bar); this.askEl = bar;
+    this.askT = setTimeout(() => this.clearSwipeAsk(), 6000);
+  }
+  clearSwipeAsk() { clearTimeout(this.askT); if (this.askEl) { this.askEl.remove(); this.askEl = null; } }
   async swipeDelete(pv, dir) {
     const el = pv.el;
     el.classList.add('swipe-out'); el.style.transform = `translateX(${dir * 110}%) rotate(${dir * 6}deg)`; el.style.opacity = '0';
@@ -1103,12 +1164,13 @@ export class Editor {
       items.push({ label: 'Bookmarked slides only', icon: 'bookmark', onClick: () => this.jumpBookmarks() });
     }
     if (kind === 'ann') {
-      items.push({ label: 'Save annotated copy to the drive', icon: 'export', onClick: async () => { const { saveFlattenedCopy } = await import('./importer.js'); saveFlattenedCopy(this.nb.src).catch(e => snack(e.message, { kind: 'err' })); } });
+      items.push({ label: 'Save annotated copy to the drive', icon: 'export', onClick: async () => { const { saveFlattenedCopy } = await import('./importer.js'); saveFlattenedCopy(this.nb.src).catch(e => errSnack(e)); } });
       items.push({ label: 'Show the original file', icon: 'file', onClick: () => { this.app.go('#/file/' + this.nb.src); } });
     }
     if (kind === 'notes') items.push({ label: 'Default template', icon: 'template', sub: TEMPLATES.map(([k, l]) => ({ label: l, checked: (this.nb.tpl || 'ruled') === k, onClick: () => patch('nb:' + this.nbId, { tpl: k }) })) });
+    if (kind !== 'ann') items.push({ label: 'Recently deleted pages', icon: 'restore', onClick: () => this.deletedDlg() });
     items.push({ sep: true });
-    items.push({ label: 'Keyboard shortcuts', icon: 'keyboard', onClick: () => this.app.shortcutsHelp() });
+    items.push({ label: 'Gestures & shortcuts', icon: 'keyboard', onClick: () => this.app.shortcutsHelp() });
     menu(anchor, items, { align: 'right' });
   }
   async layoutAll(layout) {
@@ -1135,7 +1197,7 @@ export class Editor {
       pr.done();
       downloadBlob(blob, baseName(this.nb.name) + (onlyIds && onlyIds.length === 1 ? ' (page)' : '') + '.pdf');
       snack('PDF exported. Ink is saved as vectors.', { ms: 4000 });
-    } catch (e) { pr.done(); console.error(e); snack('Export failed: ' + (e.message || e), { kind: 'err' }); }
+    } catch (e) { pr.done(); console.error(e); errSnack(e, 'Export failed.'); }
   }
 
   // ---------------- keyboard ----------------

@@ -3,16 +3,27 @@ import { h, clear, fmtSize, fmtDate, extOf, baseName, debounce, pickFiles, downl
 import { icon } from './icons.js';
 import * as store from './store.js';
 import { idx, ev, idOf, children, folderPath, isHidden, isInside, patch, create, getBlob, pagesOf, loadInk, localGet, localPut, replaceFileContent, restoreFileVersion, deleteForever, purgeTrash, getDB } from './store.js';
-import { menu, closeMenu, dialog, promptText, confirmDlg, choose, toast, snack, progress } from './ui.js';
+import { menu, closeMenu, dialog, promptText, confirmDlg, choose, toast, snack, errSnack, progress } from './ui.js';
 import { uploadFiles, newNotebook, importSlides, annotationNotebook, saveFlattenedCopy, isPdf, isImage, isPptx, COVERS, randomCover } from './importer.js';
 import { renderPageTo, regionsOf } from './render.js';
-import { renderPdfPage, imageFromBlob } from './pdfdoc.js';
+import { renderPdfPage, imageFromBlob, pdfText, pdfTextCached } from './pdfdoc.js';
 import { sync, syncConfig } from './sync.js';
-import { theme } from './theme.js';
+import { theme, coverKey } from './theme.js';
 import { renderSettings } from './settings.js';
 
 const KIND_ICON = { notes: 'notebook', slides: 'slides', ann: 'file' };
 const VIEW_KEY = 'nd.view', SORT_KEY = 'nd.sort';
+const SORT_NAMES = { modified: 'Last modified', name: 'Name', created: 'Date created', size: 'Size' };
+const COVER_NAMES = ['Teal', 'Blue', 'Purple', 'Pink', 'Orange', 'Green', 'Slate', 'Amber'];
+// "5 min ago", "3h ago", "yesterday", then the date
+function ago(t) {
+  const s = (Date.now() - t) / 1000;
+  if (s < 60) return 'just now';
+  if (s < 3600) return Math.floor(s / 60) + ' min ago';
+  if (s < 86400) return Math.floor(s / 3600) + 'h ago';
+  if (s < 172800) return 'yesterday';
+  return new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
 const thumbCache = new Map();
 
 export function fileIcon(f) {
@@ -32,7 +43,7 @@ export class Drive {
   constructor(app) {
     this.app = app;
     this.view = localStorage.getItem(VIEW_KEY) || 'grid';
-    this.sort = localStorage.getItem(SORT_KEY) || 'name';
+    this.sort = localStorage.getItem(SORT_KEY) || 'modified';
     this.sel = new Set();
     this.el = h('div.drive');
     this.build();
@@ -48,7 +59,8 @@ export class Drive {
     this.main = h('main.dmain');
     this.top = h('header.dtop');
     this.content = h('div.dcontent');
-    this.main.append(this.top, this.content);
+    this.fab = h('button.fab-new', { 'aria-label': 'New', onclick: e => this.newMenu(e.currentTarget) }, icon('plus', 24), h('span', 'New'));
+    this.main.append(this.top, this.content, this.fab);
     this.scrim = h('div.scrim', { onclick: () => this.drawer(false) });
     this.el.append(this.side, this.scrim, this.main);
     this.bindDrop();
@@ -104,12 +116,14 @@ export class Drive {
   syncBadge() {
     if (!this.badge) return;
     const s = sync.state.status;
-    const map = { off: ['local', 'On this device only'], synced: ['ok', 'Synced with your server'], syncing: ['busy', 'Syncing…'], offline: ['warn', 'Offline: changes are saved and will sync later'], error: ['err', 'Sync error: retrying'], auth: ['warn', 'Sign in again in Settings'] }[s] || ['local', ''];
-    this.badgeDot.dataset.kind = map[0]; this.badge.title = map[1]; this.badge.setAttribute('aria-label', map[1]);
+    const p = sync.state.pending;
+    const map = { off: ['local', 'On this device', 'Saved on this device only. Tap to set up sync.'], synced: ['ok', 'Synced', 'Everything is saved and synced with your server'], syncing: ['busy', 'Syncing…', 'Sending changes to your server'], offline: ['warn', p ? `Offline · ${p} waiting` : 'Offline', 'Changes are saved here and sync when your server is back'], error: ['err', 'Sync problem', 'Saved here, but syncing failed. Tap for details.'], auth: ['warn', 'Sign in', 'Sign in again to keep syncing'] }[s] || ['local', '', ''];
     // not syncing: say so, and make it the way in
     const ask = !this.app.demo && (s === 'auth' || (s === 'off' && this.app.onServer));
-    this.badgeTxt.textContent = ask ? 'Sign in' : '';
+    this.badgeDot.dataset.kind = map[0]; this.badge.title = map[2]; this.badge.setAttribute('aria-label', (ask ? 'Sign in. ' : map[1] + '. ') + map[2]);
+    this.badgeTxt.textContent = ask ? 'Sign in' : map[1];
     this.badge.classList.toggle('ask', ask);
+    this.badge.classList.toggle('warn', !ask && (map[0] === 'warn' || map[0] === 'err'));
   }
   async syncClick() {
     const s = sync.state.status;
@@ -151,26 +165,29 @@ export class Drive {
   renderTop() {
     const t = this.top; clear(t);
     const r = this.route;
+    this.fab.hidden = r.view === 'settings' || r.view === 'trash';
     const crumbs = h('div.crumbs');
     if (r.view === 'folder') {
       crumbs.appendChild(h('a.crumb', { href: '#/' }, 'My Drive'));
       for (const f of folderPath(r.id)) { crumbs.append(icon('chevR', 14), h('a.crumb', { href: '#/f/' + idOf(f._id) }, f.name)); }
       if (r.id !== 'root') crumbs.appendChild(h('button.icon-btn.sm', { title: 'Folder options', onclick: e => this.itemMenu(idx.folders.get(r.id), e.currentTarget) }, icon('chevD', 16)));
     } else crumbs.appendChild(h('span.crumb', { notebooks: 'Notebooks', recent: 'Recent', starred: 'Starred', trash: 'Trash', search: 'Search results', settings: 'Settings' }[r.view] || ''));
-    this.search = h('input.search', { type: 'search', placeholder: 'Search names and typed text', value: r.view === 'search' ? r.q : '', enterkeyhint: 'search' });
+    this.search = h('input.search', { type: 'search', placeholder: 'Search names, typed text and PDFs', 'aria-label': 'Search', value: r.view === 'search' ? r.q : '', enterkeyhint: 'search' });
     this.search.addEventListener('input', debounce(() => { const q = this.search.value.trim(); if (q) this.app.go('#/search/' + encodeURIComponent(q)); else if (this.route.view === 'search') this.app.go('#/'); }, 250));
     t.append(
       h('button.icon-btn.only-mobile', { 'aria-label': 'Menu', onclick: () => this.drawer(true) }, icon('menu')),
       crumbs, h('div.grow'),
       h('label.search-w', icon('search', 18), this.search),
-      h('button.icon-btn', { title: this.view === 'grid' ? 'List view' : 'Grid view', onclick: () => { this.view = this.view === 'grid' ? 'list' : 'grid'; localStorage.setItem(VIEW_KEY, this.view); this.refresh(); } }, icon(this.view === 'grid' ? 'list' : 'grid')),
-      h('button.icon-btn', { title: 'Sort', onclick: e => this.sortMenu(e.currentTarget) }, icon('menu')),
+    );
+    if (r.view !== 'settings' && r.view !== 'home') t.append(
+      h('button.icon-btn', { title: this.view === 'grid' ? 'List view' : 'Grid view', 'aria-label': this.view === 'grid' ? 'List view' : 'Grid view', onclick: () => { this.view = this.view === 'grid' ? 'list' : 'grid'; localStorage.setItem(VIEW_KEY, this.view); this.refresh(); } }, icon(this.view === 'grid' ? 'list' : 'grid')),
+      r.view === 'recent' ? null : h('button.sort-btn', { title: 'Sort', 'aria-label': 'Sort by ' + SORT_NAMES[this.sort], onclick: e => this.sortMenu(e.currentTarget) }, icon('sort', 18), h('span.sort-l', SORT_NAMES[this.sort] || 'Sort'), icon('chevD', 14)),
     );
     if (r.view === 'search') setTimeout(() => { this.search.focus(); const v = this.search.value; this.search.setSelectionRange(v.length, v.length); }, 0);
   }
   sortMenu(a) {
     const set = s => { this.sort = s; localStorage.setItem(SORT_KEY, s); this.refresh(); };
-    menu(a, [{ title: 'Sort by' }, ['name', 'Name'], ['modified', 'Last modified'], ['created', 'Date created'], ['size', 'Size']].map(x => Array.isArray(x) ? { label: x[1], checked: this.sort === x[0], onClick: () => set(x[0]) } : x), { align: 'right' });
+    menu(a, [{ title: 'Sort by' }, ['modified', 'Last modified'], ['name', 'Name'], ['created', 'Date created'], ['size', 'Size']].map(x => Array.isArray(x) ? { label: x[1], checked: this.sort === x[0], onClick: () => set(x[0]) } : x), { align: 'right' });
   }
   sorted(list) {
     const k = this.sort;
@@ -285,7 +302,7 @@ export class Drive {
       h('p.hint', 'Tip: everything is saved on this device first, so it works without internet. Connect your server in Settings to sync.'));
   }
   empty(r) {
-    const t = { folder: ['This folder is empty', 'Drop files here, or use New.'], notebooks: ['No notebooks yet', 'Use New → Notebook.'], recent: ['Nothing recent', 'Things you open show up here.'], starred: ['Nothing starred', 'Star important things to find them fast.'], trash: ['Trash is empty', ''], search: ['No names match', 'Searching typed text inside notebooks…'] }[r.view] || ['', ''];
+    const t = { folder: ['This folder is empty', 'Drop files here, or use New.'], notebooks: ['No notebooks yet', 'Use New → Notebook.'], recent: ['Nothing recent', 'Things you open show up here.'], starred: ['Nothing starred', 'Star important things to find them fast.'], trash: ['Trash is empty', ''], search: ['Searching…', 'Looking at names, typed text and the text on PDFs and slides.'] }[r.view] || ['', ''];
     return h('div.empty', icon({ trash: 'trash', starred: 'star', recent: 'clock', search: 'search' }[r.view] || 'folder', 40), h('b', t[0]), h('small', t[1]));
   }
   async searchText(q, c) {
@@ -299,9 +316,11 @@ export class Drive {
       const nb = idx.notebooks.get(p.nb); if (!nb || isHidden(nb)) continue;
       hits.push({ d, p, nb });
     }
-    if (this.route.view !== 'search' || this.route.q !== q) return;
-    const old = c.querySelector('.txt-hits'); if (old) old.remove();
-    if (!hits.length) return;
+    const stale = () => this.route.view !== 'search' || this.route.q !== q || !c.isConnected;
+    if (stale()) return;
+    c.querySelectorAll('.txt-hits').forEach(x => x.remove());
+    let found = hits.length;
+    if (hits.length) {
     const box = h('div.txt-hits', h('h3.sec', 'Typed text in notebooks'));
     for (const { d, p, nb } of hits.slice(0, 50)) {
       const pages = pagesOf(p.nb).map(x => idOf(x._id)); const n = pages.indexOf(idOf(p._id)) + 1;
@@ -311,12 +330,59 @@ export class Drive {
     }
     const empty = c.querySelector('.empty'); if (empty) empty.remove();
     c.appendChild(box);
+    }
+    // text printed on PDFs and slides (read once per device, then searched instantly)
+    const where = new Map();  // "file#page" -> the notebook page showing it
+    for (const p of idx.pages.values()) {
+      const ref = p.slide || p.doc; if (!ref || p.del) continue;
+      const nb = idx.notebooks.get(p.nb); if (!nb || isHidden(nb)) continue;
+      const k = ref.f + '#' + (ref.p || 1), old = where.get(k);
+      if (!old || (old.nb.kind === 'ann' && nb.kind !== 'ann')) where.set(k, { p, nb });
+    }
+    const pdfs = [...idx.files.values()].filter(f => !isHidden(f) && f.cur && isPdf(f));
+    const pdfHits = []; let read = 0;
+    const note = c.querySelector('.empty small');
+    for (const f of pdfs) {
+      const fid = idOf(f._id);
+      let pages = await pdfTextCached(fid);
+      if (!pages && read < 15 && (f.size || 0) < 60e6) { read++; if (note) note.textContent = `Reading ${f.name}…`; try { pages = await pdfText(fid); } catch (e) { pages = null; } }
+      if (stale()) return;
+      if (!pages) continue;
+      for (let i = 0; i < pages.length && pdfHits.length < 60; i++) {
+        const t = pages[i], at = t.toLowerCase().indexOf(ql); if (at < 0) continue;
+        pdfHits.push({ f, fid, n: i + 1, t, at });
+      }
+    }
+    if (pdfHits.length) {
+      found += pdfHits.length;
+      const box = h('div.txt-hits', h('h3.sec', 'Text on PDFs and slides'));
+      for (const { f, fid, n, t, at } of pdfHits) {
+        const w = where.get(fid + '#' + n);
+        const label = !w ? `${f.name} · page ${n}` : w.p.slide ? `${w.nb.name} · slide ${n}` : w.nb.kind === 'ann' ? `${f.name} · page ${n}` : `${w.nb.name} · ${f.name} p.${n}`;
+        const href = w ? `#/nb/${idOf(w.nb._id)}/${idOf(w.p._id)}` : '#/file/' + fid;
+        const snippet = [(at > 50 ? '…' : '') + t.slice(Math.max(0, at - 50), at), h('mark', t.slice(at, at + q.length)), t.slice(at + q.length, at + q.length + 70)];
+        box.appendChild(h('a.txt-hit', { href }, icon(w && w.p.slide ? 'slides' : 'file', 18), h('div', h('b', label), h('small', ...snippet))));
+      }
+      const empty = c.querySelector('.empty'); if (empty) empty.remove();
+      c.appendChild(box);
+    }
+    // finished: say so plainly
+    const empty = c.querySelector('.empty');
+    if (empty && !found) {
+      empty.querySelector('b').textContent = `Nothing found for “${q}”`;
+      empty.querySelector('small').textContent = 'Search looks at names, typed text and the text printed on PDFs and slides. Handwriting isn’t searchable yet.';
+    }
   }
 
   // ---------------- cards ----------------
   common(el, d) {
     const id = d._id;
     el.dataset.id = id;
+    el.tabIndex = 0; el.setAttribute('role', 'button'); el.setAttribute('aria-label', d.name);
+    el.addEventListener('keydown', e => {
+      if (e.target !== el) return;
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (e.ctrlKey || e.metaKey || e.shiftKey || this.sel.size) this.toggleSel(id, el); else this.open(d); }
+    });
     el.addEventListener('click', e => {
       if (e.target.closest('.card-more')) return;
       if (e.ctrlKey || e.metaKey || e.shiftKey || this.sel.size) { e.preventDefault(); this.toggleSel(id, el); return; }
@@ -350,7 +416,7 @@ export class Drive {
       img,
       h('div.card-t', h('b', d.name), h('small', `${d.kind === 'slides' ? pages + ' slides' : pages + ' page' + (pages === 1 ? '' : 's')} · ${fmtDate(d.mt)}`)),
       d.star ? h('span.star-on', icon('star', 14)) : null, this.more(d));
-    el.querySelector('.nb-cover').appendChild(h('span.nb-kind', icon(KIND_ICON[d.kind] || 'notebook', 14), d.kind === 'slides' ? 'Slides' : 'Notebook'));
+    if (d.kind === 'slides') el.querySelector('.nb-cover').appendChild(h('span.nb-kind', icon('slides', 14), 'Slides'));
     this.cover(d).then(u => { if (u) { img.style.backgroundImage = `url("${u}")`; img.classList.add('has'); } });
     return this.common(el, d);
   }
@@ -373,7 +439,7 @@ export class Drive {
     const starred = [...idx.notebooks.values()].filter(n => n.star && n.kind !== 'ann' && live(n))
       .concat([...idx.files.values()].filter(f => f.star && live(f)), [...idx.folders.values()].filter(f => f.star && live(f) && f._id !== 'fo:fromclaude'))
       .sort((a, b) => (b.mt || 0) - (a.mt || 0));
-    const recent = [...idx.notebooks.values()].filter(n => n.kind !== 'ann' && live(n) && !n.star).sort((a, b) => (b.mt || 0) - (a.mt || 0)).slice(0, 6);
+    const recent = [...idx.notebooks.values()].filter(n => n.kind !== 'ann' && live(n)).sort((a, b) => (b.mt || 0) - (a.mt || 0)).slice(0, 6);
     let any = sec('From Claude', 'sparkle', claude, card, idx.folders.get('fromclaude') ? '#/f/fromclaude' : null);
     any = sec('Starred', 'star', starred, card, '#/starred') || any;
     any = sec('Jump back in', 'clock', recent, card, '#/recent') || any;
@@ -382,8 +448,9 @@ export class Drive {
   }
   claudeTag(d) {
     if (!d.claude || !d.claude.at || Date.now() - d.claude.at > 14 * 864e5) return null;
-    return h('span.cl-tag', { title: d.claude.kind === 'updated' ? 'Claude changed this file. Your notes on it are kept.' : 'Claude added this file' },
-      icon('sparkle', 12), `Claude ${d.claude.kind === 'updated' ? 'updated' : 'added'} · ${fmtWhen(d.claude.at)}`);
+    const upd = d.claude.kind === 'updated', notes = upd && idx.annBySrc.get(idOf(d._id));
+    return h('span.cl-tag', { title: upd ? 'Claude changed this file. Your notes on it are kept.' : 'Claude added this file' },
+      icon('sparkle', 12), notes ? 'Claude updated · notes kept' : `Claude ${upd ? 'updated' : 'added'} · ${ago(d.claude.at)}`);
   }
   fileCard(d) {
     const [ic, cls, label] = fileIcon(d);
@@ -391,7 +458,7 @@ export class Drive {
     const ann = idx.annBySrc.get(idOf(d._id));
     const el = h('div.card.file', prev,
       h('div.card-t', h('b', d.name), this.claudeTag(d) || h('small', `${fmtSize(d.size)} · ${fmtDate(d.mt)}`)),
-      ann ? h('span.ann-on', { title: 'Has handwriting' }, icon('pen', 13)) : null,
+      ann ? h('span.ann-on', { title: 'Has your handwriting', 'aria-label': 'Has your handwriting' }, icon('pen', 13)) : null,
       d.star ? h('span.star-on', icon('star', 14)) : null, this.more(d));
     this.fileThumb(d).then(u => { if (u) { prev.style.backgroundImage = `url("${u}")`; prev.classList.add('has'); } });
     return this.common(el, d);
@@ -409,7 +476,7 @@ export class Drive {
 
   // ---------------- thumbnails ----------------
   async cover(nb) {
-    const id = idOf(nb._id), key = 'thumb:' + id;
+    const id = idOf(nb._id), key = coverKey(id);
     if (thumbCache.has(key)) return thumbCache.get(key);
     const p = (async () => {
       const c = await localGet(key);
@@ -484,16 +551,22 @@ export class Drive {
   newMenu(anchor) {
     const folder = this.route.view === 'folder' ? this.route.id : 'root';
     menu(anchor, [
-      { label: 'Folder', icon: 'folderPlus', onClick: () => this.newFolder(folder) },
-      { sep: true },
       { label: 'Notebook', icon: 'notebook', hint: 'N', onClick: () => this.newNotebookDlg(folder) },
       { label: 'Import slides (PDF / PowerPoint)', icon: 'slides', onClick: () => this.importSlidesDlg(folder) },
-      { label: 'Import from GoodNotes', icon: 'download', onClick: () => import('./goodnotes.js').then(m => m.importGoodNotes(folder)).catch(e => snack(e.message || String(e), { kind: 'err' })) },
+      { label: 'PDF to write on (homework)', icon: 'pen', onClick: () => this.homeworkDlg(folder) },
       { sep: true },
+      { label: 'Folder', icon: 'folderPlus', onClick: () => this.newFolder(folder) },
       { label: 'Upload files', icon: 'upload', hint: 'U', onClick: () => this.upload(folder) },
       { label: 'Upload a folder', icon: 'folder', onClick: () => this.uploadFolder(folder) },
-      { label: 'Take a photo', icon: 'camera', onClick: () => this.photo(folder), disabled: !isTouchDevice() },
-    ]);
+      isTouchDevice() ? { label: 'Take a photo', icon: 'camera', onClick: () => this.photo(folder) } : null,
+      { label: 'Import from GoodNotes', icon: 'download', onClick: () => import('./goodnotes.js').then(m => m.importGoodNotes(folder)).catch(e => errSnack(e)) },
+    ], anchor && anchor.classList.contains('fab-new') ? { align: 'right' } : {});
+  }
+  async homeworkDlg(folder) {
+    const files = await pickFiles({ accept: '.pdf,application/pdf,image/*', multiple: false });
+    if (!files.length) return;
+    try { const [id] = await uploadFiles(folder, files); const d = idx.files.get(id); if (d) await this.writeOn(d); }
+    catch (e) { errSnack(e); }
   }
   itemMenu(d, anchor, at) {
     if (!d) return;
@@ -512,14 +585,14 @@ export class Drive {
       items.push({ label: 'Open', icon: 'eye', onClick: () => this.open(d) });
       if (isPdf(d) || isImage(d)) items.push({ label: 'Write on it', icon: 'pen', onClick: () => this.writeOn(d) });
       if (isPdf(d)) items.push({ label: 'Use as slides (notes beside each slide)', icon: 'slides', onClick: () => this.pdfToSlides(d) });
-      if (idx.annBySrc.get(id)) items.push({ label: 'Save annotated copy (PDF)', icon: 'export', onClick: () => saveFlattenedCopy(id).catch(e => snack(e.message, { kind: 'err' })) });
+      if (idx.annBySrc.get(id)) items.push({ label: 'Save annotated copy (PDF)', icon: 'export', onClick: () => saveFlattenedCopy(id).catch(e => errSnack(e)) });
     }
     items.push({ sep: true });
     items.push({ label: 'Rename', icon: 'text', hint: 'F2', onClick: () => this.rename(d) });
     items.push({ label: 'Move to…', icon: 'move', onClick: () => this.moveDlg([d]) });
     items.push({ label: d.star ? 'Remove star' : 'Star', icon: 'star', onClick: () => patch(d._id, { star: !d.star }) });
     if (t === 'nb') {
-      items.push({ label: 'Cover colour', icon: 'palette', sub: COVERS.map(c => ({ label: c, checked: d.cover === c, onClick: () => patch(d._id, { cover: c }), icon: null })) });
+      items.push({ label: 'Cover colour', icon: 'palette', sub: COVERS.map((c, i) => ({ label: COVER_NAMES[i] || c, swatch: c, checked: d.cover === c, onClick: () => patch(d._id, { cover: c }) })) });
       items.push({ label: 'Duplicate', icon: 'dup', onClick: () => this.duplicateNb(d) });
       items.push({ label: 'Export PDF', icon: 'export', onClick: () => this.exportNb(d) });
     }
@@ -565,7 +638,7 @@ export class Drive {
     const files = await pickFiles({ accept: '.pdf,.ppt,.pptx,.key,.odp,application/pdf', multiple: false });
     if (!files.length) return;
     try { const id = await importSlides(parent, files[0]); this.app.go('#/nb/' + id); }
-    catch (e) { console.error(e); snack(e.message || String(e), { kind: 'err', ms: 9000 }); }
+    catch (e) { errSnack(e); }
   }
   async upload(parent = this.route && this.route.view === 'folder' ? this.route.id : 'root') {
     const files = await pickFiles({ multiple: true });
@@ -686,14 +759,14 @@ export class Drive {
   }
   async writeOn(d) {
     try { const nb = await annotationNotebook(idOf(d._id)); this.app.go('#/nb/' + nb); }
-    catch (e) { snack(e.message, { kind: 'err' }); }
+    catch (e) { errSnack(e); }
   }
   async pdfToSlides(d) {
     try {
       const blob = await getBlob(d.cur);
       const file = new File([blob], d.name, { type: 'application/pdf' });
       const id = await importSlides(d.parent || 'root', file); this.app.go('#/nb/' + id);
-    } catch (e) { snack(e.message, { kind: 'err' }); }
+    } catch (e) { errSnack(e); }
   }
   async duplicateNb(d) {
     const id = idOf(d._id), pr = progress('Duplicating…');
@@ -722,7 +795,7 @@ export class Drive {
     try {
       const blob = await exportNotebook(id, pagesOf(id).map(p => idOf(p._id)), (f, t) => pr.set(f, t));
       downloadBlob(blob, baseName(d.name) + '.pdf');
-    } catch (e) { snack('Export failed: ' + e.message, { kind: 'err' }); } finally { pr.done(); }
+    } catch (e) { errSnack(e, 'Export failed.'); } finally { pr.done(); }
   }
 
   // ---------------- drag & drop ----------------
@@ -764,7 +837,7 @@ export class Drive {
     if (k === 'n') { e.preventDefault(); this.newNotebookDlg(); }
     else if (k === 'u') { e.preventDefault(); this.upload(); }
     else if (k === 'escape' && this.sel.size) { this.sel.clear(); this.refresh(); this.renderSelBar(); }
-    else if ((k === 'delete' || k === 'backspace') && this.sel.size && this.route.view !== 'trash') { const ds = [...this.sel].map(docById).filter(Boolean); this.sel.clear(); this.renderSelBar(); this.trash(ds); }
+    else if (k === 'delete' && this.sel.size && this.route.view !== 'trash') { const ds = [...this.sel].map(docById).filter(Boolean); this.sel.clear(); this.renderSelBar(); this.trash(ds); }
     else if (k === 'f2' && this.sel.size === 1) { this.rename(docById([...this.sel][0])); }
   }
   destroy() { for (const o of this.offs) o(); }

@@ -1,6 +1,6 @@
 // PDF loading and page rendering (pdf.js), with small caches so scrolling stays smooth.
 import { pdfjs } from './libs.js';
-import { idx, getBlob } from './store.js';
+import { idx, getBlob, localGet, localPut } from './store.js';
 
 const docs = new Map();      // fileId+version -> Promise<PDFDocumentProxy>
 const bitmaps = new Map();   // key -> {w, canvas}
@@ -82,4 +82,43 @@ export async function imageFromBlob(key, blobFn) {
   imgs.set(key, pr);
   pr.catch(() => imgs.delete(key));
   return pr;
+}
+
+// ---------- text printed on PDFs and slides, for search ----------
+// Read once per file version and kept on this device (handwriting is not searchable).
+const textJobs = new Map();
+const textKey = fileId => 'txt:' + fileVersionKey(fileId);
+export async function pdfTextCached(fileId) { const c = await localGet(textKey(fileId)); return c ? c.pages : null; }
+export function pdfText(fileId) {
+  const key = textKey(fileId);
+  if (!textJobs.has(key)) {
+    const job = (async () => {
+      const c = await localGet(key); if (c) return c.pages;
+      const pdf = await pdfOf(fileId), pages = [];
+      for (let i = 1; i <= Math.min(pdf.numPages, 500); i++) {
+        const tc = await (await pdf.getPage(i)).getTextContent();
+        pages.push(tc.items.map(t => t.str).join(' ').replace(/\s+/g, ' ').trim());
+      }
+      await localPut(key, { pages, t: Date.now() });
+      return pages;
+    })();
+    textJobs.set(key, job); job.catch(() => textJobs.delete(key));
+  }
+  return textJobs.get(key);
+}
+// quietly read the PDFs this device has not read yet, one at a time
+let indexing = false;
+export async function indexAllPdfs({ maxFiles = 200 } = {}) {
+  if (indexing) return; indexing = true;
+  try {
+    let n = 0;
+    for (const f of [...idx.files.values()]) {
+      if (n >= maxFiles) break;
+      if (f.trashedAt || !f.cur || (f.size || 0) > 60e6 || !((f.mime || '') === 'application/pdf' || /\.pdf$/i.test(f.name || ''))) continue;
+      const id = f._id.slice(3);
+      if (await pdfTextCached(id)) continue;
+      try { await pdfText(id); n++; } catch (e) { /* not on this device or not readable */ }
+      await new Promise(r => setTimeout(r, 300));
+    }
+  } finally { indexing = false; }
 }

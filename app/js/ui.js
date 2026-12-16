@@ -25,9 +25,34 @@ export function snack(text, { action = null, onAction = null, ms = 6000, kind = 
 }
 export function hideSnack() { if (snackEl) snackEl.classList.remove('on'); }
 
+// Turn an error into a plain sentence with a next step. The raw text stays behind "Details".
+export function friendly(e) {
+  const m = String((e && e.message) || e || '');
+  if (/failed to fetch|networkerror|network request failed|load failed|timed? ?out|ECONN|offline/i.test(m)) return 'Couldn’t reach your server. Your notes are safe on this device and sync later.';
+  if (/401|403|unauthori[sz]ed|forbidden|name or password/i.test(m)) return 'Your server didn’t accept the sign-in. Check the username and password.';
+  if (/quota|storage.*full|QuotaExceeded/i.test(m)) return 'This device is out of storage space. Empty the trash or free some space, then try again.';
+  if (/helper|libreoffice|convert/i.test(m)) return 'The server helper couldn’t convert that file. Try exporting it as a PDF first.';
+  if (/password|encrypted/i.test(m)) return 'That file is password-protected. Remove the password and import it again.';
+  if (/invalid pdf|not a pdf|bad xref|corrupt/i.test(m)) return 'That file looks damaged, so it couldn’t be opened.';
+  // Margin's own messages are already written for people; only code-speak gets replaced
+  if (m && m.length < 220 && !/TypeError|ReferenceError|SyntaxError|RangeError|undefined|null|NaN|is not a function|is not defined|Cannot (read|set)|Unexpected token|JSON|\bstatus \d|^\w*Error\b|\bat \w+ \(|DOMException|object Object/i.test(m)) return m;
+  return 'That didn’t work. Your notes are fine. Try again.';
+}
+export function errSnack(e, prefix = '') {
+  const raw = String((e && e.message) || e || 'Unknown error');
+  console.error(e);
+  snack((prefix ? prefix + ' ' : '') + friendly(e), { kind: 'err', ms: 9000, action: 'Details', onAction: () => dialog({ title: 'What went wrong', body: h('pre.err-raw', raw), actions: [{ label: 'Close', value: null }] }) });
+}
+
 // ---------- popover menu ----------
-let menuEl = null, menuClose = null;
-export function closeMenu() { if (menuEl) { menuEl.remove(); menuEl = null; } if (menuClose) { document.removeEventListener('pointerdown', menuClose, true); menuClose = null; } }
+let menuEl = null, menuClose = null, menuKey = null, menuFrom = null;
+export function closeMenu({ refocus = false } = {}) {
+  if (menuEl) { menuEl.remove(); menuEl = null; }
+  if (menuClose) { document.removeEventListener('pointerdown', menuClose, true); menuClose = null; }
+  if (menuKey) { document.removeEventListener('keydown', menuKey, true); menuKey = null; }
+  if (refocus && menuFrom && menuFrom.isConnected) menuFrom.focus();
+  menuFrom = null;
+}
 // items: [{label, icon, onClick, danger, disabled, sub:[...], sep:true, checked}]
 export function menu(anchor, items, { align = 'left', at = null } = {}) {
   closeMenu();
@@ -38,17 +63,19 @@ export function menu(anchor, items, { align = 'left', at = null } = {}) {
       if (!it) continue;
       if (it.sep) { el.appendChild(h('div.menu-sep')); continue; }
       if (it.title) { el.appendChild(h('div.menu-title', it.title)); continue; }
-      const b = h('button.menu-item', { role: 'menuitem', disabled: !!it.disabled, class: 'menu-item' + (it.danger ? ' danger' : '') + (it.checked ? ' checked' : '') },
-        it.icon ? icon(it.icon, 18) : h('span.ic'), h('span.menu-l', it.label), it.hint ? h('span.menu-h', it.hint) : null, it.sub ? icon('chevR', 16) : (it.checked ? icon('check', 16) : null));
+      const b = h('button.menu-item', { role: it.checked != null ? 'menuitemcheckbox' : 'menuitem', 'aria-checked': it.checked != null ? String(!!it.checked) : null, disabled: !!it.disabled, class: 'menu-item' + (it.danger ? ' danger' : '') + (it.checked ? ' checked' : '') },
+        it.swatch ? h('span.menu-sw', { style: { background: it.swatch } }) : it.icon ? icon(it.icon, 18) : h('span.ic'), h('span.menu-l', it.label), it.hint ? h('span.menu-h', it.hint) : null, it.sub ? icon('chevR', 16) : (it.checked ? icon('check', 16) : null));
       b.addEventListener('click', e => {
         e.stopPropagation();
-        if (it.sub) { render([{ label: 'Back', icon: 'chevL', onClick: () => render(list), keep: true }, { sep: true }].concat(it.sub)); return; }
+        if (it.sub) { render([{ label: 'Back', icon: 'chevL', onClick: () => { render(list); focusFirst(); }, keep: true }, { sep: true }].concat(it.sub)); focusFirst(); return; }
         if (!it.keep) closeMenu();
         it.onClick && it.onClick();
       });
       el.appendChild(b);
     }
   };
+  const btns = () => [...el.querySelectorAll('.menu-item:not([disabled])')];
+  const focusFirst = () => { const b = btns()[0]; if (b) b.focus({ preventScroll: true }); };
   render(items);
   document.body.appendChild(el);
   const r = at ? { left: at[0], right: at[0], top: at[1], bottom: at[1] } : anchor.getBoundingClientRect();
@@ -58,20 +85,47 @@ export function menu(anchor, items, { align = 'left', at = null } = {}) {
   if (y + mh > vh - 8) y = Math.max(8, r.top - mh - 6);
   x = Math.max(8, Math.min(vw - mw - 8, x));
   el.style.left = x + 'px'; el.style.top = y + 'px';
-  menuEl = el;
+  menuEl = el; menuFrom = anchor || document.activeElement;
   menuClose = e => { if (!el.contains(e.target) && (!anchor || !anchor.contains(e.target))) closeMenu(); };
   setTimeout(() => document.addEventListener('pointerdown', menuClose, true), 0);
+  // keyboard: Escape closes, arrows move, Tab leaves
+  menuKey = e => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMenu({ refocus: true }); return; }
+    if (e.key === 'Tab') { closeMenu(); return; }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+    e.preventDefault();
+    const list = btns(); if (!list.length) return;
+    const i = list.indexOf(document.activeElement);
+    const n = e.key === 'Home' ? 0 : e.key === 'End' ? list.length - 1 : e.key === 'ArrowDown' ? (i + 1) % list.length : (i <= 0 ? list.length - 1 : i - 1);
+    list[n].focus();
+  };
+  document.addEventListener('keydown', menuKey, true);
+  // keyboard users land in the menu; touch users don't get a focus ring flash
+  if (!matchMedia('(pointer: coarse)').matches) focusFirst();
   return el;
 }
 
 // ---------- dialogs ----------
 export function dialog({ title, body, actions = [], wide = false, onClose = null }) {
+  closeMenu();
   const back = h('div.dlg-back');
-  const box = h('div.dlg' + (wide ? '.wide' : ''), { role: 'dialog', 'aria-modal': 'true' });
-  const close = (v) => { back.classList.remove('on'); setTimeout(() => back.remove(), 180); document.removeEventListener('keydown', key); onClose && onClose(v); };
-  const key = e => { if (e.key === 'Escape') close(null); };
+  const tid = 'dlg-' + Math.random().toString(36).slice(2, 8);
+  const box = h('div.dlg' + (wide ? '.wide' : ''), { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': tid, tabindex: '-1' });
+  const from = document.activeElement;
+  let shut = false;
+  const close = (v) => { if (shut) return; shut = true; back.classList.remove('on'); setTimeout(() => back.remove(), 180); document.removeEventListener('keydown', key); if (from && from.isConnected && from.focus) from.focus({ preventScroll: true }); onClose && onClose(v); };
+  // Escape closes; Tab stays inside the dialog
+  const key = e => {
+    if (e.key === 'Escape') { close(null); return; }
+    if (e.key !== 'Tab') return;
+    const f = [...box.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])')].filter(x => x.offsetParent !== null);
+    if (!f.length) return;
+    const first = f[0], last = f[f.length - 1];
+    if (e.shiftKey && (document.activeElement === first || document.activeElement === box)) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  };
   document.addEventListener('keydown', key);
-  box.appendChild(h('div.dlg-h', h('h2', title), h('button.icon-btn', { 'aria-label': 'Close', onclick: () => close(null) }, icon('x', 18))));
+  box.appendChild(h('div.dlg-h', h('h2', { id: tid }, title), h('button.icon-btn', { 'aria-label': 'Close', onclick: () => close(null) }, icon('x', 18))));
   const b = h('div.dlg-b'); if (body) b.append(...[].concat(body)); box.appendChild(b);
   if (actions.length) {
     const f = h('div.dlg-f');
@@ -81,7 +135,7 @@ export function dialog({ title, body, actions = [], wide = false, onClose = null
   back.appendChild(box);
   back.addEventListener('pointerdown', e => { if (e.target === back) close(null); });
   document.body.appendChild(back);
-  requestAnimationFrame(() => back.classList.add('on'));
+  requestAnimationFrame(() => { back.classList.add('on'); if (!box.contains(document.activeElement)) box.focus({ preventScroll: true }); });
   return { close, box, body: b };
 }
 export function promptText(title, { value = '', placeholder = '', ok = 'Save', select = true } = {}) {
