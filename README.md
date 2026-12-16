@@ -38,7 +38,7 @@ Details, device setup and troubleshooting: **[docs/SERVER-GUIDE.md](docs/SERVER-
 | Path | What |
 |---|---|
 | `app/` | The whole app. Static files, no build step. Copy this folder to the server. |
-| `app/js/` | `store` (data and merge), `sync`, `pageview` (pen engine), `editor`, `drive`, `viewer`, `export` (PDF), `importer`, `demo` |
+| `app/js/` | `store` (data and merge), `sync`, `pagecanvas` (pen engine), `editor`, `drive`, `viewer`, `export` (PDF), `importer`, `demo` |
 | `app/tests/` | In-browser tests: point codec, page ordering, merge, slide anchoring, two-device sync, lasso speed, file chunks |
 | `server/` | Docker stack: CouchDB, nginx and the helper (PowerPoint→PDF plus nightly backup) |
 | `tools/` | `fetch-vendor.ps1` (optional offline copies of the libraries), `make_icons.py` (app icons) |

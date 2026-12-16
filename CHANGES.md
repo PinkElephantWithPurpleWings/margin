@@ -1,5 +1,9 @@
 # Margin — changes
 
+## 1.0.2 (2026-12-16)
+
+- Fix: Margin wouldn't open in browsers with an ad or tracker blocker (Brave Shields, uBlock). One of its files had a name that blocklists treat as a tracker. It's renamed, and the start-up error now mentions blockers.
+
 ## 1.0.1 (2026-12-16)
 
 - Fix: on the server, the app could get stuck on "Could not load the app files". The web server answered missing files with the app page, so the app wrongly thought local library copies existed. Missing files are now a plain "not found", and the app double-checks too.

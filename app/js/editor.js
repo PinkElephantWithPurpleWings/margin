@@ -3,7 +3,7 @@ import { h, clear, debounce, fmtWhen, rid, pickFiles, downloadBlob, baseName } f
 import { icon } from './icons.js';
 import * as store from './store.js';
 import { idx, idOf, ev, pagesOf, patch, patchMany, putNew, putNewMany, loadInk, addPage, duplicatePage, snapshotPage, listSnapshots, putBlob, getBlob } from './store.js';
-import { PageView } from './pageview.js';
+import { PageView } from './pagecanvas.js';
 import { tools, tool, setMode, setColor, setWidth, setFinger, addCustomColor, MODE_LABEL, setting } from './tools.js';
 import { PEN, theme, pal, isDark } from './theme.js';
 import { toast, snack, menu, closeMenu, dialog, confirmDlg, promptText, choose, progress } from './ui.js';
