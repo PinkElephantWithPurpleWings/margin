@@ -1,5 +1,9 @@
 # Margin — changes
 
+## 1.2.3
+
+- Fixed: web-page notes (study-guide pads) now also work when the iPad has no internet.
+
 ## 1.2.2
 
 - **Notes in web pages sync everywhere.** What you write in a study guide's pads (and anything else a page saves) now goes into Margin's synced database instead of staying on one device. It shows up on your PC and iPad, and live: a page that's open on both updates as you write.
