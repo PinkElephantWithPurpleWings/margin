@@ -1,5 +1,11 @@
 # Margin — changes
 
+## 1.0.3 (2026-12-16)
+
+- **Sign-in comes first.** Opened from your server on a device that isn't signed in yet, Margin starts with a sign-in screen, and the database address is filled in for you. "Use on this device only" skips it.
+- If a sign-in runs out (30 days unused), the same screen asks you to sign in again, with your username filled in.
+- The dot next to "Margin" turns into a **Sign in** button whenever the device isn't syncing.
+
 ## 1.0.2 (2026-12-16)
 
 - Fix: Margin wouldn't open in browsers with an ad or tracker blocker (Brave Shields, uBlock). One of its files had a name that blocklists treat as a tracker. It's renamed, and the start-up error now mentions blockers.

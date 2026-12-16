@@ -2,12 +2,12 @@
 // App files: network first (so updates arrive), falling back to the cache when offline.
 // Libraries from the CDN: cache first (they are versioned and never change).
 // The database (/db/) and the converter (/helper/) are never cached.
-const VERSION = 'margin-v3';
+const VERSION = 'margin-v4';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/main.js', 'js/util.js', 'js/icons.js', 'js/theme.js', 'js/tools.js', 'js/geom.js', 'js/libs.js', 'js/store.js',
   'js/render.js', 'js/pdfdoc.js', 'js/pagecanvas.js', 'js/editor.js', 'js/ui.js', 'js/drive.js', 'js/viewer.js',
-  'js/settings.js', 'js/sync.js', 'js/importer.js', 'js/export.js', 'js/demo.js', 'js/updates.js', 'version.json',
+  'js/settings.js', 'js/sync.js', 'js/importer.js', 'js/export.js', 'js/demo.js', 'js/updates.js', 'js/signin.js', 'version.json',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];
 const LIBS = [

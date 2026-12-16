@@ -453,3 +453,23 @@ html.demo .brand b::after { content: 'demo'; margin-left: 8px; font-size: 11px; 
 .upd-notes { white-space: pre-wrap; max-height: 40vh; overflow: auto; background: var(--soft, rgba(127,127,127,.08)); border-radius: 10px; padding: 12px 14px; font: 13px/1.5 ui-monospace, Consolas, monospace; margin: 10px 0 0; }
 .upd-cmd { display: block; white-space: pre-wrap; word-break: break-all; background: var(--soft, rgba(127,127,127,.08)); border-radius: 10px; padding: 12px 14px; font: 12.5px/1.5 ui-monospace, Consolas, monospace; user-select: all; margin-top: 10px; }
 .upd-st { margin-top: 8px; font-size: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* sync status in the sidebar: a dot, or a "Sign in" button when this device isn't syncing */
+.sync-pill { margin-left: auto; display: inline-flex; align-items: center; gap: 7px; padding: 5px 7px; border-radius: 999px; background: none; border: 1px solid transparent; color: var(--muted); font-size: 13px; font-weight: 600; cursor: pointer; }
+.sync-pill .sync-dot { margin-left: 0; }
+.sync-pill:hover { background: var(--panel2); }
+.sync-pill.ask { padding: 5px 11px 5px 9px; background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); }
+.sync-txt:empty { display: none; }
+
+/* sign-in screen (first open on your server, or when the sign-in ran out) */
+.signin { position: fixed; inset: 0; z-index: 120; display: grid; place-items: center; padding: 24px 18px calc(24px + var(--safe-b)); background: var(--bg); overflow: auto; transition: opacity .3s; }
+.signin.gone { opacity: 0; pointer-events: none; }
+.signin-card { width: 100%; max-width: 380px; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 30px 26px 22px; box-shadow: var(--shadow-lg); }
+.signin-card .splash-mark { width: 54px; height: 54px; border-radius: 16px; align-self: center; margin-bottom: 14px; }
+.signin-card h1 { font-size: 22px; letter-spacing: -.01em; text-align: center; margin: 0 0 6px; }
+.signin-sub { color: var(--muted); font-size: 14px; line-height: 1.45; text-align: center; margin: 0 0 18px; }
+.signin-card .lbl { margin-top: 10px; }
+.signin-go { margin-top: 18px; height: 44px; font-size: 15.5px; }
+.signin-skip { margin: 12px auto 0; background: none; border: 0; color: var(--muted); font-size: 13.5px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; padding: 6px; }
+.signin-skip:hover { color: var(--ink); }
+.signin-note { color: var(--faint); font-size: 12px; text-align: center; margin-top: 4px; }

@@ -7,7 +7,7 @@ import { menu, closeMenu, dialog, promptText, confirmDlg, choose, toast, snack, 
 import { uploadFiles, newNotebook, importSlides, annotationNotebook, saveFlattenedCopy, isPdf, isImage, isPptx, COVERS, randomCover } from './importer.js';
 import { renderPageTo, regionsOf } from './render.js';
 import { renderPdfPage, imageFromBlob } from './pdfdoc.js';
-import { sync } from './sync.js';
+import { sync, syncConfig } from './sync.js';
 import { theme } from './theme.js';
 import { renderSettings } from './settings.js';
 
@@ -61,7 +61,7 @@ export class Drive {
     const r = this.route;
     const nav = (key, ic, label, href, extra) => h('a.nav' + (r.view === key ? '.on' : ''), { href, onclick: () => this.drawer(false) }, icon(ic, 20), h('span', label), extra || null);
     s.append(
-      h('div.brand', h('span.brand-mark', icon('pen', 18)), h('b', 'Margin'), this.badge = h('span.sync-dot', { title: '' })),
+      h('div.brand', h('span.brand-mark', icon('pen', 18)), h('b', 'Margin'), this.badge = h('button.sync-pill', { type: 'button', onclick: () => this.syncClick() }, this.badgeDot = h('span.sync-dot'), this.badgeTxt = h('span.sync-txt'))),
       h('button.new-btn', { onclick: e => this.newMenu(e.currentTarget) }, icon('plus', 22), 'New'),
       h('nav.navs',
         nav('folder', 'folder', 'My Drive', '#/'),
@@ -104,7 +104,20 @@ export class Drive {
     if (!this.badge) return;
     const s = sync.state.status;
     const map = { off: ['local', 'On this device only'], synced: ['ok', 'Synced with your server'], syncing: ['busy', 'Syncing…'], offline: ['warn', 'Offline: changes are saved and will sync later'], error: ['err', 'Sync error: retrying'], auth: ['warn', 'Sign in again in Settings'] }[s] || ['local', ''];
-    this.badge.dataset.kind = map[0]; this.badge.title = map[1];
+    this.badgeDot.dataset.kind = map[0]; this.badge.title = map[1]; this.badge.setAttribute('aria-label', map[1]);
+    // not syncing: say so, and make it the way in
+    const ask = !this.app.demo && (s === 'auth' || (s === 'off' && this.app.onServer));
+    this.badgeTxt.textContent = ask ? 'Sign in' : '';
+    this.badge.classList.toggle('ask', ask);
+  }
+  async syncClick() {
+    const s = sync.state.status;
+    if (!this.app.demo && (s === 'auth' || (s === 'off' && this.app.onServer))) {
+      const { signIn } = await import('./signin.js');
+      const c = syncConfig();
+      await signIn({ again: s === 'auth', user: c ? c.user : '', url: c ? c.url : '' });
+      this.syncBadge();
+    } else this.app.go('#/settings');
   }
   async renderStorage() {
     try {

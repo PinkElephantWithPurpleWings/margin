@@ -8,7 +8,8 @@ import { openStore, idx, purgeTrash, getDB, memoryOnly } from './store.js';
 import { Drive } from './drive.js';
 import { Editor } from './editor.js';
 import { Viewer } from './viewer.js';
-import { start as startSync, syncConfig } from './sync.js';
+import { start as startSync, syncConfig, sync } from './sync.js';
+import { signIn, onServer, shouldAsk } from './signin.js';
 import { dialog, progress, toast } from './ui.js';
 import './theme.js';
 
@@ -40,7 +41,29 @@ class App {
         try { const { seedDemo } = await import('./demo.js'); await seedDemo((f, t) => pr.set(f, t)); } finally { pr.done(); }
       }
     } else {
-      if (syncConfig()) { startSync(); setTimeout(() => import('./updates.js').then(m => m.autoCheck()), 4000); }
+      // on your server and not signed in on this device yet: the sign-in screen comes first
+      let fresh = false;
+      if (!syncConfig()) {
+        window.__boot = 'checking for your server';
+        this.onServer = await onServer();   // also used by the sidebar "Sign in" button
+        if (this.onServer && shouldAsk()) {
+          window.__boot = 'waiting for sign-in';
+          splash.classList.add('gone');
+          fresh = await signIn();
+        }
+      }
+      if (syncConfig()) {
+        if (!fresh) startSync();   // signing in already started it
+        setTimeout(() => import('./updates.js').then(m => m.autoCheck()), 4000);
+      }
+      // the sign-in ran out (after 30 days unused): ask again, once per visit
+      let askedAgain = false;
+      sync.on('status', st => {
+        if (st.status !== 'auth' || askedAgain) return;
+        askedAgain = true;
+        const c = syncConfig();
+        signIn({ again: true, user: c && c.user, url: c && c.url }).then(ok => { if (ok) askedAgain = false; });
+      });
       const last = +(localStorage.getItem('nd.purged') || 0);
       if (Date.now() - last > 864e5) { localStorage.setItem('nd.purged', String(Date.now())); purgeTrash({ olderThanDays: 30 }).catch(() => {}); }
     }
