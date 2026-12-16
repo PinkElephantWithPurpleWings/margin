@@ -1,18 +1,18 @@
 #!/bin/bash
 # Margin installer / updater for Unraid (or any Linux box with Docker + Docker Compose).
 #
-# Run this in the Unraid terminal (>_ icon, top right). The repo is private, so paste a read-only
-# GitHub token when asked (see docs/SERVER-GUIDE.md for how to make one):
-#   read -rsp "GitHub token: " GITHUB_TOKEN; echo; export GITHUB_TOKEN
-#   bash <(curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github.raw" https://api.github.com/repos/PinkElephantWithPurpleWings/margin/contents/install.sh)
+# Run this in the Unraid terminal (>_ icon, top right):
+#   bash <(curl -fsSL https://raw.githubusercontent.com/PinkElephantWithPurpleWings/margin/main/install.sh)
 #
 # Running it again updates Margin. Your notes, passwords and login are kept.
 # Settings you can override:  MARGIN_DIR (default /mnt/user/appdata/margin)  MARGIN_PORT (default 8095)
-#                             MARGIN_REPO (default PinkElephantWithPurpleWings/margin)  GITHUB_TOKEN (only for a private copy)
+#                             MARGIN_REPO (default PinkElephantWithPurpleWings/margin)  GITHUB_TOKEN (only for a private fork)
+# After this, Margin updates itself from inside the app (Settings → Updates). Re-run this only when
+# the app says an update also changes the server.
 set -euo pipefail
 
 REPO="${MARGIN_REPO:-PinkElephantWithPurpleWings/margin}"
-BRANCH="${MARGIN_BRANCH:-main}"
+REF="${MARGIN_REF:-}"   # a tag like v1.2.0; empty = newest release (or main if there is none)
 DIR="${MARGIN_DIR:-/mnt/user/appdata/margin}"
 PORT="${MARGIN_PORT:-8095}"
 DB="notes"
@@ -41,12 +41,17 @@ fi
 ok "Docker and Docker Compose found"
 
 # ---------- 2. download ----------
-say "Downloading Margin ($REPO, $BRANCH)…"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
-if [ -n "${GITHUB_TOKEN:-}" ]; then   # private repo: download through the API with the token
-  dl=(-H "Authorization: Bearer $GITHUB_TOKEN" "https://api.github.com/repos/$REPO/tarball/$BRANCH")
+api_auth=(); [ -n "${GITHUB_TOKEN:-}" ] && api_auth=(-H "Authorization: Bearer $GITHUB_TOKEN")
+if [ -z "$REF" ]; then
+  REF="$(curl -fsSL "${api_auth[@]}" "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)"
+  REF="${REF:-main}"
+fi
+say "Downloading Margin ($REPO, $REF)…"
+if [ -n "${GITHUB_TOKEN:-}" ]; then   # private fork: download through the API with the token
+  dl=(-H "Authorization: Bearer $GITHUB_TOKEN" "https://api.github.com/repos/$REPO/tarball/$REF")
 else
-  dl=("https://codeload.github.com/$REPO/tar.gz/refs/heads/$BRANCH")
+  dl=("https://codeload.github.com/$REPO/tar.gz/$REF")
 fi
 curl -fsSL "${dl[@]}" -o "$tmp/m.tgz" \
   || die "Could not download from GitHub. Check the internet connection${GITHUB_TOKEN:+ and the token}."
@@ -66,6 +71,8 @@ if [ -d "$DIR/app/vendor" ]; then mv "$DIR/app/vendor" "$tmp/vendor"; fi
 rm -rf "$DIR/app"; cp -a "$src/app" "$DIR/app"
 if [ -d "$tmp/vendor" ]; then mv "$tmp/vendor" "$DIR/app/vendor"; fi
 sed -i "s/- \"8095:80\"/- \"$PORT:80\"/" "$DIR/docker-compose.yml"
+# the helper runs as Unraid's nobody:users (99:100): it writes backups and installs app updates
+chown -R 99:100 "$DIR/app" "$DIR/backups"
 ok "Files are in $DIR"
 
 # ---------- 3. secrets ----------
@@ -190,5 +197,5 @@ echo "  On your home network:                 http://$lan_ip:$PORT"
 echo
 echo "  iPad: open the address in Safari → Share → Add to Home Screen, open it from the icon,"
 echo "        then Settings → Sync → sign in as '${user}'."
-echo "  Backups: $DIR/backups (nightly)    Update later: run this same command again."
+echo "  Backups: $DIR/backups (nightly)    Updates: Margin tells you in the app (Settings → Updates)."
 echo

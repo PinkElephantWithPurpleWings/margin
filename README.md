@@ -23,12 +23,13 @@ Self tests: http://localhost:8766/tests/
 
 ## Put it on your server (Unraid)
 
-Two lines in the Unraid terminal install everything. You need Docker Compose Manager, and a read-only GitHub token because the repo is private; the guide shows how to make one:
+One command in the Unraid terminal installs everything (you need Docker Compose Manager):
 
 ```bash
-read -rsp "GitHub token: " GITHUB_TOKEN; echo; export GITHUB_TOKEN
-bash <(curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github.raw" https://api.github.com/repos/PinkElephantWithPurpleWings/margin/contents/install.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/PinkElephantWithPurpleWings/margin/main/install.sh)
 ```
+
+After that, Margin updates itself: it checks GitHub when it opens and offers **Update now** (also under Settings → Updates).
 
 Details, device setup and troubleshooting: **[docs/SERVER-GUIDE.md](docs/SERVER-GUIDE.md)**.
 

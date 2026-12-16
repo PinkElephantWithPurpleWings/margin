@@ -448,3 +448,8 @@ html.demo .brand b::after { content: 'demo'; margin-left: 8px; font-size: 11px; 
 @media print { .tb, .ed-top, .ed-strip, .ed-mini, .pg-head, .pg-grip { display: none !important; } }
 
 #splash p.splash-err { max-width: 440px; padding: 0 24px; text-align: center; color: var(--danger, #c2362f); line-height: 1.45; }
+
+/* updates */
+.upd-notes { white-space: pre-wrap; max-height: 40vh; overflow: auto; background: var(--soft, rgba(127,127,127,.08)); border-radius: 10px; padding: 12px 14px; font: 13px/1.5 ui-monospace, Consolas, monospace; margin: 10px 0 0; }
+.upd-cmd { display: block; white-space: pre-wrap; word-break: break-all; background: var(--soft, rgba(127,127,127,.08)); border-radius: 10px; padding: 12px 14px; font: 12.5px/1.5 ui-monospace, Consolas, monospace; user-select: all; margin-top: 10px; }
+.upd-st { margin-top: 8px; font-size: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

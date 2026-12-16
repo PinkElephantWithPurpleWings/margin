@@ -40,7 +40,7 @@ class App {
         try { const { seedDemo } = await import('./demo.js'); await seedDemo((f, t) => pr.set(f, t)); } finally { pr.done(); }
       }
     } else {
-      if (syncConfig()) startSync();
+      if (syncConfig()) { startSync(); setTimeout(() => import('./updates.js').then(m => m.autoCheck()), 4000); }
       const last = +(localStorage.getItem('nd.purged') || 0);
       if (Date.now() - last > 864e5) { localStorage.setItem('nd.purged', String(Date.now())); purgeTrash({ olderThanDays: 30 }).catch(() => {}); }
     }

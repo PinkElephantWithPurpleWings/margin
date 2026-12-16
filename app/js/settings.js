@@ -7,6 +7,7 @@ import { setting, setSetting, tool, setFinger } from './tools.js';
 import { stats, purgeTrash, getDBName } from './store.js';
 import { toast, confirmDlg } from './ui.js';
 import { helperUrl } from './importer.js';
+import { versionInfo, showUpdate } from './updates.js';
 
 export function renderSettings(c, app) {
   clear(c);
@@ -79,6 +80,24 @@ export function renderSettings(c, app) {
   const hu = h('input.inp', { value: localStorage.getItem('nd.helper') || '', placeholder: helperUrl() || 'https://notes.yourdomain.com/helper' });
   hu.addEventListener('change', () => { if (hu.value.trim()) localStorage.setItem('nd.helper', hu.value.trim()); else localStorage.removeItem('nd.helper'); toast('Saved'); });
   sec('PowerPoint conversion', 'PowerPoint files are turned into PDF by the helper container on your server (LibreOffice). Leave empty to use the default next to your sync server.', h('label.lbl', 'Helper address'), hu);
+
+  // ---- updates ----
+  const ub = h('div.set-upd', h('div.set-kv', h('span', 'This version'), h('b.upd-cur', '…')), h('div.upd-st', ''));
+  const curEl = ub.querySelector('.upd-cur'), stEl = ub.querySelector('.upd-st');
+  fetch('version.json', { cache: 'no-store' }).then(r => r.json()).then(v => { curEl.textContent = v.version; }).catch(() => { curEl.textContent = '?'; });
+  const check = async (force) => {
+    stEl.textContent = 'Checking GitHub…';
+    try {
+      const v = await versionInfo(force);
+      clear(stEl);
+      if (v.error) stEl.textContent = 'Couldn’t check: ' + v.error;
+      else if (v.available) stEl.append(h('span', `Margin ${v.latest} is available. `), h('button.btn.sm.primary', { onclick: () => showUpdate(v) }, 'See what’s new'));
+      else stEl.textContent = `You’re up to date (newest is ${v.latest}).`;
+    } catch (e) { stEl.textContent = e.message; }
+  };
+  sec('Updates', 'Margin checks GitHub for new versions when it opens. Updating installs the new version on your server, so every device gets it.', ub,
+    h('div.set-acts', h('button.btn.sm', { onclick: () => check(true) }, 'Check for updates')));
+  if (helperUrl()) check(false); else stEl.textContent = 'Connect to your server (Sync, above) to get updates.';
 
   // ---- storage ----
   const st = h('div.set-storage', 'Checking…');

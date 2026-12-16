@@ -1,28 +1,15 @@
 # Putting Margin on your server
 
-Margin syncs through a small server stack: CouchDB, a web server and a helper. On Unraid you install it all with **one command**.
+Margin syncs through a small server stack: CouchDB, a web server and a helper. On Unraid you install it all with **one command**, and after that it updates itself from inside the app.
 
 ## One-command install (Unraid)
 
-### Make a read-only GitHub token (once)
-
-The repo is private, so Tower needs a key to download it. Make one that can only *read* this one repo:
-
-1. On GitHub, go to your picture → **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
-2. **Name:** `Tower Margin installer`. **Expiration:** 90 days is fine; you only need it when installing or updating.
-3. **Repository access:** *Only select repositories* → **margin**.
-4. **Permissions → Repository permissions → Contents:** *Read-only*. Leave everything else as it is.
-5. Click **Generate token** and copy it. Save it in your password manager, and don't paste it anywhere else.
-
-### Install
-
 1. In Unraid, open the **Apps** tab, search **Docker Compose Manager**, and install it. You only do this once.
 2. Click the **>_** icon at the top right to open a terminal.
-3. Paste these two lines and press Enter. The first asks for your token without showing it or saving it in history; paste the token and press Enter again.
+3. Paste this and press Enter:
 
    ```bash
-   read -rsp "GitHub token: " GITHUB_TOKEN; echo; export GITHUB_TOKEN
-   bash <(curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github.raw" https://api.github.com/repos/PinkElephantWithPurpleWings/margin/contents/install.sh)
+   bash <(curl -fsSL https://raw.githubusercontent.com/PinkElephantWithPurpleWings/margin/main/install.sh)
    ```
 
 4. Answer the questions:
@@ -31,7 +18,13 @@ The repo is private, so Tower needs a key to download it. Make one that can only
 
 The first install takes 5–15 minutes, because it downloads LibreOffice for PowerPoint import. At the end it prints the address to open.
 
-**To update later,** run the same two lines again. Your notes, passwords and login are kept.
+## Updates
+
+Margin updates itself:
+
+- When Margin opens, it checks GitHub (through your server) for a new version, at most every 6 hours. If there is one, you'll see **"Margin 1.x is available"** with what's new and an **Update now** button. You'll also find it under **Settings → Updates**.
+- **Update now** installs the new version on your server. Every device picks it up the next time Margin opens. Your notes aren't touched.
+- If an update also changes the server containers, the app tells you and shows the install command above to paste into the Unraid terminal. Running it again keeps your notes, passwords and login.
 
 ## Set up each device
 
@@ -54,8 +47,8 @@ The first install takes 5–15 minutes, because it downloads LibreOffice for Pow
 | What you see | What to do |
 |---|---|
 | "Docker Compose is missing" | Install **Docker Compose Manager** from the Apps tab, then run the command again. |
-| "Port 8095 is already used" | Put `export MARGIN_PORT=8096` on its own line before the two install lines. |
-| "Could not download from GitHub" / 404 | The token is wrong or expired, or it doesn't have **Contents: Read-only** on the margin repo. Make a new one. |
+| "Port 8095 is already used" | Run it with another port: `MARGIN_PORT=8096 bash <(curl -fsSL https://raw.githubusercontent.com/PinkElephantWithPurpleWings/margin/main/install.sh)` |
+| "Update didn't work" | Run `docker logs margin-helper --tail 30`. Your server needs internet access to reach GitHub. |
 | The app says "Could not reach the server" | Tailscale is off on that device, or the address has a typo. |
 | "Wrong username or password" | Use the login you made in the installer, not the admin one. |
 | PowerPoint import fails | Run `docker logs margin-helper --tail 50`. As a fallback, export the deck as PDF and import that. |

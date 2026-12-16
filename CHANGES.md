@@ -1,4 +1,13 @@
-# Margin — what was built (2026-12-16)
+# Margin — changes
+
+## 1.0.0 (2026-12-16)
+
+- **In-app updates.** Margin checks GitHub releases through the helper on your server. "Update now" installs the new app files on the server, and every device gets them the next time it opens. Updates that change the server containers show the one install command instead.
+- **One-command installer** for Unraid (`install.sh`). It generates passwords, starts the stack, creates your login and adds the Caddy entry (with a backup and automatic rollback).
+- The demo works inside embedded frames: it falls back to in-memory storage and in-memory navigation, and startup errors appear on screen.
+- Uploads and other file features now work over plain `http://` home addresses, using a built-in SHA-256 fallback.
+
+## What was built
 
 Margin was built from a written spec (pen feel, sync, slides) and a reference pen engine.
 

@@ -2,12 +2,12 @@
 // App files: network first (so updates arrive), falling back to the cache when offline.
 // Libraries from the CDN: cache first (they are versioned and never change).
 // The database (/db/) and the converter (/helper/) are never cached.
-const VERSION = 'margin-v1';
+const VERSION = 'margin-v2';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/main.js', 'js/util.js', 'js/icons.js', 'js/theme.js', 'js/tools.js', 'js/geom.js', 'js/libs.js', 'js/store.js',
   'js/render.js', 'js/pdfdoc.js', 'js/pageview.js', 'js/editor.js', 'js/ui.js', 'js/drive.js', 'js/viewer.js',
-  'js/settings.js', 'js/sync.js', 'js/importer.js', 'js/export.js', 'js/demo.js',
+  'js/settings.js', 'js/sync.js', 'js/importer.js', 'js/export.js', 'js/demo.js', 'js/updates.js', 'version.json',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];
 const LIBS = [
@@ -42,7 +42,7 @@ self.addEventListener('fetch', e => {
   if (url.origin !== location.origin) return;
   e.respondWith((async () => {
     try {
-      const r = await fetch(req);
+      const r = await fetch(req, { cache: 'no-cache' });   // always check the server, so updates arrive right away
       if (r.ok && r.type === 'basic') { const c = await caches.open(VERSION); c.put(req, r.clone()); }
       return r;
     } catch (x) {
