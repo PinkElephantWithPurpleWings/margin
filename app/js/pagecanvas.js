@@ -16,7 +16,7 @@ export class PageView {
     this.regions = regionsOf(page); this.hN = pageHeight(page);
     this.v = { s: 1, ox: 0, oy: 0 };
     this.strokes = new Map(); this.list = []; this.items = new Map(); this.itemList = [];
-    this.loaded = false; this.mounted = false; this.W = 0; this.dpr = 1; this.pending = [];
+    this.loaded = false; this.mounted = false; this.W = 0; this.dpr = 1; this.pending = []; this.winY = 0; this.winH = 0;
     this.cur = null; this.lasso = null; this.sel = null; this.drag = null; this.sweep = null; this.laser = null;
     this.rq = 0; this.bgq = 0; this.lastSize = '';
     this.build();
@@ -43,8 +43,8 @@ export class PageView {
   }
   updateChrome() {
     const p = this.page;
-    const fixed = !p.slide && !p.doc && p.size && p.size !== 'stretch';
-    this.grip.style.display = fixed ? 'none' : '';
+    // notes pages grow by themselves as you scroll and write; the drag handle is only for a slide's notes pad
+    this.grip.style.display = p.slide ? '' : 'none';
     this.divider.style.display = p.slide && p.layout !== 'beside' ? '' : 'none';
     const gids = (p.doc && p.gaps || []).map(g => g.id).join(',');
     if (gids !== this.gapKey) {
@@ -208,13 +208,36 @@ export class PageView {
     const H = Math.max(MIN_PAGE_PX, Math.round(this.hN * w));
     this.surf.style.height = H + 'px';
     this.W = w; this.dpr = d; this.H = H;
-    const key = w + 'x' + H + '@' + d;
+    // Long (endless) pages: the canvases only cover the part of the page on screen plus a margin,
+    // and move along as you scroll. Full-page canvases on a long page use hundreds of MB on an iPad
+    // and make writing lag.
+    const [wy, wh] = this.winCalc();
+    this.winY = wy; this.winH = wh;
+    const key = w + 'x' + H + '@' + d + ':' + wy + '+' + wh;
     if (this.mounted && key !== this.lastSize) {
-      for (const c of [this.bg, this.hl, this.ink, this.ov]) { c.width = Math.round(w * d); c.height = Math.round(H * d); }
+      for (const c of [this.bg, this.hl, this.ink, this.ov]) { c.width = Math.round(w * d); c.height = Math.round(wh * d); c.style.top = wy + 'px'; c.style.height = wh + 'px'; }
       this.lastSize = key;
     }
     this.clampView();
     return true;
+  }
+  // which slice of the page the canvases cover: [top, height] in CSS px of the page
+  winCalc() {
+    const H = this.H, sc = this.ed.scroller;
+    const vh = (sc && sc.clientHeight) || innerHeight;
+    if (H <= vh * 1.8) return [0, H];                 // short page: cover it all, as before
+    const sr = sc.getBoundingClientRect(), fr = this.surf.getBoundingClientRect();
+    const top = sr.top - fr.top, margin = Math.round(vh * 0.4), wh = Math.min(H, vh + 2 * margin);
+    const y = Math.round(Math.max(0, Math.min(H - wh, top - margin)));
+    return [y, wh];
+  }
+  // called on scroll: move the canvases when the visible part gets near the edge of what they cover
+  checkWindow() {
+    if (!this.mounted || !this.W || this.winH >= this.H || this.active()) return;
+    const sc = this.ed.scroller, sr = sc.getBoundingClientRect(), fr = this.surf.getBoundingClientRect();
+    const top = sr.top - fr.top, bot = sr.bottom - fr.top, slack = sc.clientHeight * 0.15;
+    if (bot < 0 || top > this.H) return;             // page not on screen
+    if ((top < this.winY + slack && this.winY > 0) || (bot > this.winY + this.winH - slack && this.winY + this.winH < this.H)) this.redraw();
   }
   layoutHeight() { // used by the editor before mounting, to reserve space
     const w = this.surf.clientWidth || this.ed.pageWidth();
@@ -226,9 +249,9 @@ export class PageView {
     const Hw = (this.H || this.hN * this.W) / this.W;
     v.oy = clamp(v.oy, 0, Math.max(0, Hw - Hw / v.s));
   }
-  view(g) { const { s, ox, oy } = this.v, W = this.W, d = this.dpr; g.setTransform(d * s, 0, 0, d * s, -ox * W * d * s, -oy * W * d * s); }
-  toWorld(cx, cy) { const r = this.ov.getBoundingClientRect(); return [this.v.ox + (cx - r.left) / (this.W * this.v.s), this.v.oy + (cy - r.top) / (this.W * this.v.s)]; }
-  toScreen(x, y) { const r = this.ov.getBoundingClientRect(); return [r.left + (x - this.v.ox) * this.W * this.v.s, r.top + (y - this.v.oy) * this.W * this.v.s]; }
+  view(g) { const { s, ox, oy } = this.v, W = this.W, d = this.dpr; g.setTransform(d * s, 0, 0, d * s, -ox * W * d * s, -oy * W * d * s - (this.winY || 0) * d); }
+  toWorld(cx, cy) { const r = this.surf.getBoundingClientRect(); return [this.v.ox + (cx - r.left) / (this.W * this.v.s), this.v.oy + (cy - r.top) / (this.W * this.v.s)]; }
+  toScreen(x, y) { const r = this.surf.getBoundingClientRect(); return [r.left + (x - this.v.ox) * this.W * this.v.s, r.top + (y - this.v.oy) * this.W * this.v.s]; }
 
   // ---------------- drawing ----------------
   req() { if (!this.mounted) return; if (!this.rq) this.rq = requestAnimationFrame(() => { this.rq = 0; if (this.drag && this.drag.layers) this.dragFrame(); else this.redrawInk(), this.redrawOv(); }); }
@@ -372,7 +395,7 @@ export class PageView {
     this.tapMove(e);
     if (this.pinch && e.touches.length === 2) {
       if (e.cancelable) e.preventDefault();
-      const m = mid(e.touches), d = dist(e.touches), r = this.ov.getBoundingClientRect();
+      const m = mid(e.touches), d = dist(e.touches), r = this.surf.getBoundingClientRect();
       if (!this.pinch.live && Math.abs(d - this.pinch.d) < 8 && Math.hypot(m[0] - this.pinch.m[0], m[1] - this.pinch.m[1]) < 8) return;
       this.pinch.live = true;
       const v = this.v;
@@ -421,13 +444,13 @@ export class PageView {
     else { this.v.ox += e.deltaX / (this.W * this.v.s); this.v.oy += e.deltaY / (this.W * this.v.s); this.clampView(); this.reqAll(); }
   }
   zoomAt(ns, cx, cy) {
-    const w = this.toWorld(cx, cy), r = this.ov.getBoundingClientRect(), v = this.v;
+    const w = this.toWorld(cx, cy), r = this.surf.getBoundingClientRect(), v = this.v;
     v.s = clamp(ns, 1, 5);
     v.ox = w[0] - (cx - r.left) / (this.W * v.s); v.oy = w[1] - (cy - r.top) / (this.W * v.s);
     this.clampView(); this.ed.zoomChanged(this); this.redraw();
   }
   zoomCenter(ns) {
-    const r = this.ov.getBoundingClientRect();
+    const r = this.surf.getBoundingClientRect();
     const cy = r.top + Math.min(r.height, window.innerHeight - Math.max(0, r.top)) / 2 + Math.max(0, -r.top);
     this.zoomAt(ns, r.left + r.width / 2, Math.min(cy, r.bottom));
   }

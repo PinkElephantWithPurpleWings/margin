@@ -1,5 +1,11 @@
 # Margin — changes
 
+## 1.1.2
+
+- **Fixed: writing got laggy on long pages.** Each page used to be drawn on four canvases as tall as the whole page; on an iPad an endless page several pages long used hundreds of MB and every stroke crawled. Long pages now only draw the part on screen (plus a margin) and the canvases move along as you scroll.
+- **Truly endless notes pages:** the last notes page keeps growing as you scroll (it used to stop about two screens past your writing). Blank space past your writing is trimmed when you leave the notebook.
+- **No more drag handle** under notes pages (it stays only on slides, where it resizes the notes pad). The bottom "Add page" button is hidden under an endless page; use **+** at the top.
+
 ## 1.1.1
 
 - **Import button** in every notebook (bottom left): puts a PDF, picture or PowerPoint after the page you're on. The note runs to the end of its page first, so the file starts on a fresh page when you export, and an endless notes page follows it.

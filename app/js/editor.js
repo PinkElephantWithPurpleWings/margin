@@ -89,7 +89,7 @@ export class Editor {
     document.addEventListener('keydown', this.onKey);
     this.onHide = () => { if (document.visibilityState === 'hidden') this.flushSnapshots(); };
     document.addEventListener('visibilitychange', this.onHide);
-    this.scroller.addEventListener('scroll', () => { this.updateIndicator(); this.growSoon(); }, { passive: true });
+    this.scroller.addEventListener('scroll', () => { this.updateIndicator(); this.growSoon(); this.winSoon(); }, { passive: true });
     // Apple Pencil double-tap / squeeze. Safari doesn't pass these to web pages, so they come from a
     // native wrapper app when there is one: window.marginPencil('doubleTap' | 'squeeze').
     this.onPencil = e => this.pencilAction(e.detail);
@@ -103,6 +103,7 @@ export class Editor {
     this.renderStrip();
   }
   destroy() {
+    this.trimEnd();
     this.flushSnapshots();
     this.saveCover();
     for (const o of this.offs) o();
@@ -159,6 +160,8 @@ export class Editor {
     clear(this.endCap);
     const kind = this.nb.kind;
     if (kind === 'notes') {
+      const last = idx.pages.get(this.order[this.order.length - 1]);
+      if (last && isStretch(last) && !last.doc && !last.slide && setting('autoExtend')) return;   // endless page: nothing to reach
       this.endCap.append(h('button.endcap-btn', { onclick: () => this.addNotesPage() }, icon('plus', 18), 'Add page'));
     } else if (kind === 'slides') {
       const n = this.order.length;
@@ -431,6 +434,14 @@ export class Editor {
   }
 
   // ---- stretchy pages: the last page grows as you scroll down (an endless vertical canvas) ----
+  winSoon() { if (!this.winT) this.winT = requestAnimationFrame(() => { this.winT = 0; for (const pv of this.views.values()) pv.checkWindow(); }); }
+  // leaving the notebook: shrink the endless last page back to a page past your last writing
+  trimEnd() {
+    const pv = this.views.get(this.order[this.order.length - 1]);
+    if (!pv || !pv.loaded || this.nb.kind !== 'notes' || !isStretch(pv.page) || pv.page.doc || pv.page.slide) return;
+    const want = Math.round(Math.max(LETTER, pv.contentBottom() + 0.7) * 1e4) / 1e4;
+    if (pv.hN > want + 0.25) { clearTimeout(this.growSave); patch('pg:' + pv.id, { hN: want }).catch(() => {}); }
+  }
   growSoon() { if (!this.growT) this.growT = requestAnimationFrame(() => { this.growT = 0; this.maybeGrow(); }); }
   maybeGrow() {
     if (this.nb.kind !== 'notes' || !setting('autoExtend')) return;
@@ -439,9 +450,8 @@ export class Editor {
     const sr = this.scroller.getBoundingClientRect(), r = pv.el.getBoundingClientRect();
     if (r.bottom - sr.bottom > sr.height * 0.6) return;            // not near the end yet
     const screen = sr.height / pv.W;
-    const cap = pv.contentBottom() + screen * 2 + 0.3;               // at most ~2 screens past your last writing
-    if (pv.hN >= cap - 0.01) return;
-    const hN = Math.round(Math.min(cap, pv.hN + screen * 0.9) * 1e4) / 1e4;
+    // endless: keeps growing as long as you scroll; blank space past your writing is trimmed when you leave
+    const hN = Math.round((pv.hN + screen * 0.9) * 1e4) / 1e4;
     const p = Object.assign({}, pv.page, { hN });
     pv.setPage(p); idx.pages.set(pv.id, p);
     clearTimeout(this.growSave); this.growSave = setTimeout(() => patch('pg:' + pv.id, { hN: pv.page.hN }).catch(() => {}), 1200);
