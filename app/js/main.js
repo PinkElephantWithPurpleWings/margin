@@ -4,7 +4,7 @@
 //   #/nb/<notebook>[/<page>]   notebook editor      #/file/<file>   file preview
 import { h, clear } from './util.js';
 import { icon } from './icons.js';
-import { openStore, idx, purgeTrash, getDB, memoryOnly } from './store.js';
+import { openStore, idx, purgeTrash, getDB, memoryOnly, useServerFiles } from './store.js';
 import { Drive } from './drive.js';
 import { Editor } from './editor.js';
 import { Viewer } from './viewer.js';
@@ -54,6 +54,11 @@ class App {
       }
       if (syncConfig()) {
         if (!fresh) startSync();   // signing in already started it
+        // signed in to this Margin server: big files live on its hard drives, and Claude's files come in
+        if ((syncConfig().url || '').startsWith(location.origin + '/')) {
+          useServerFiles(true);
+          import('./relay.js').then(m => m.startRelay()).catch(() => {});
+        }
         setTimeout(() => import('./updates.js').then(m => m.autoCheck()), 4000);
       }
       // the sign-in ran out (after 30 days unused): ask again, once per visit
@@ -68,6 +73,8 @@ class App {
       if (Date.now() - last > 864e5) { localStorage.setItem('nd.purged', String(Date.now())); purgeTrash({ olderThanDays: 30 }).catch(() => {}); }
     }
     window.__boot = 'drawing the screen';
+    // Home is the start screen
+    if (!location.hash || location.hash === '#' || location.hash === '#/') { try { history.replaceState(null, '', '#/home'); } catch (e) { /* ignore */ } this.memPath = '#/home'; }
     this.drive = new Drive(this);
     window.addEventListener('hashchange', () => { if (!this.memNav) this.route(); });
     // in-app links (#/...) go through go(), so they also work where the address can't change

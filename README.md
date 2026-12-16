@@ -40,9 +40,9 @@ Details, device setup and troubleshooting: **[docs/SERVER-GUIDE.md](docs/SERVER-
 | `app/` | The whole app. Static files, no build step. Copy this folder to the server. |
 | `app/js/` | `store` (data and merge), `sync`, `pagecanvas` (pen engine), `editor`, `drive`, `viewer`, `export` (PDF), `importer`, `demo` |
 | `app/tests/` | In-browser tests: point codec, page ordering, merge, slide anchoring, two-device sync, lasso speed, file chunks |
-| `server/` | Docker stack: CouchDB, nginx and the helper (PowerPoint→PDF plus nightly backup) |
+| `server/` | Docker stack: CouchDB, nginx and the helper (PowerPoint→PDF, nightly backup, big files on the hard drives, Claude relay) |
 | `tools/` | `fetch-vendor.ps1` (optional offline copies of the libraries), `make_icons.py` (app icons) |
 | `install.sh` | One-command installer / updater for Unraid |
-| `docs/` | Server guide and manual setup |
+| `docs/` | Server guide, manual setup, and the Claude relay guide |
 
 See [CHANGES.md](CHANGES.md) for what was built and where it differs from the spec.

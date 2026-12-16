@@ -285,13 +285,52 @@ export async function listSnapshots(pgId) {
 }
 
 // ---------------- binary content (content-addressed chunks) ----------------
-export async function putBlob(blob, onProgress) {
+// ---------------- big files on the server's hard drives ----------------
+// When signed in to a Margin server, photos, videos and other big uploads go straight to the server's hard
+// drives (the helper's /blob store) instead of the database, and cold files are moved there every night.
+// Pieces this device doesn't have are fetched from the server when needed (and kept in a cache).
+let serverFiles = false;
+export function useServerFiles(on) { serverFiles = !!on; }
+export function serverFilesOn() { return serverFiles; }
+const BLOB_URL = h => location.origin + '/helper/blob/' + h;
+const BLOB_CACHE = 'margin-blobs', CACHE_MAX = 600 * 1024 * 1024;
+export function wantsServer(mime, size) { return serverFiles && (/^(image|video|audio)\//.test(mime || '') || size > 8 * 1024 * 1024); }
+async function remoteHas(h) { try { return (await fetch(BLOB_URL(h), { method: 'HEAD', credentials: 'same-origin' })).ok; } catch (e) { return false; } }
+async function remotePut(h, buf) {
+  const r = await fetch(BLOB_URL(h), { method: 'PUT', body: buf, credentials: 'same-origin', headers: { 'Content-Type': 'application/octet-stream' } });
+  if (!r.ok) throw new Error('upload failed (' + r.status + ')');
+}
+async function remoteGet(h) {
+  let cache = null;
+  try { cache = await caches.open(BLOB_CACHE); const hit = await cache.match(BLOB_URL(h)); if (hit) { touchCache(h, 0); return await hit.blob(); } } catch (e) { cache = null; }
+  const r = await fetch(BLOB_URL(h), { credentials: 'same-origin' });
+  if (!r.ok) throw new Error(r.status === 401 ? 'Sign in to open this file (it is stored on your server).' : 'This file is stored on your server, which can’t be reached right now.');
+  const b = await r.blob();
+  if (cache) { try { await cache.put(BLOB_URL(h), new Response(b)); touchCache(h, b.size, cache); } catch (e) { /* cache full: fine */ } }
+  return b;
+}
+function touchCache(h, size, cache) {
+  let L; try { L = JSON.parse(localStorage.getItem('nd.blobLRU') || '[]'); } catch (e) { L = []; }
+  const old = L.find(x => x[0] === h); L = L.filter(x => x[0] !== h); L.push([h, size || (old && old[1]) || 0]);
+  let total = L.reduce((a, x) => a + x[1], 0);
+  while (cache && total > CACHE_MAX && L.length > 1) { const [k, s] = L.shift(); total -= s; cache.delete(BLOB_URL(k)).catch(() => {}); }
+  try { localStorage.setItem('nd.blobLRU', JSON.stringify(L)); } catch (e) { /* ignore */ }
+}
+// a direct link that streams a whole file from the server (videos can seek), or null
+export function fileStreamUrl(fileId, ver) { return serverFiles ? location.origin + '/helper/file/' + encodeURIComponent(fileId) + (ver ? '?v=' + encodeURIComponent(ver) : '') : null; }
+
+export async function putBlob(blob, onProgress, { remote = false } = {}) {
   const chunks = [];
+  remote = remote && serverFiles;
   for (let off = 0; off < blob.size || (off === 0 && blob.size === 0); off += CHUNK) {
     const part = blob.slice(off, off + CHUNK);
     const buf = await part.arrayBuffer();
     const hsh = await sha256Hex(buf);
     chunks.push(hsh);
+    if (remote) {
+      try { if (!(await remoteHas(hsh))) await remotePut(hsh, buf); if (onProgress) onProgress(Math.min(1, (off + CHUNK) / Math.max(1, blob.size))); if (blob.size === 0) break; continue; }
+      catch (e) { console.warn('server upload failed, keeping this file in the database for now', e); remote = false; }
+    }
     const id = 'ch:' + hsh;
     let have = false;
     try { await db.get(id); have = true; } catch (e) { /* new chunk */ }
@@ -310,29 +349,41 @@ export async function getBlob(ver) {
   const key = ver.ch.join(',');
   if (blobCache.has(key)) return blobCache.get(key);
   const parts = [];
-  for (const h of ver.ch) parts.push(await db.getAttachment('ch:' + h, 'd'));
+  for (const h of ver.ch) {
+    let p = null;
+    try { p = await db.getAttachment('ch:' + h, 'd'); } catch (e) { /* not in the database: on the server's hard drives */ }
+    parts.push(p || await remoteGet(h));
+  }
   const b = new Blob(parts, { type: ver.mime || 'application/octet-stream' });
   if (blobCache.size > 40) blobCache.delete(blobCache.keys().next().value);
   blobCache.set(key, b);
   return b;
 }
 export async function hasBlob(ver) {
-  try { for (const h of ver.ch) await db.get('ch:' + h); return true; } catch (e) { return false; }
+  for (const h of ver.ch) { try { await db.get('ch:' + h); } catch (e) { if (!serverFiles || !(await remoteHas(h))) return false; } }
+  return true;
 }
 
 // ---------------- drive helpers ----------------
-export async function createFile(parent, file, onProgress) {
-  const v = await putBlob(file, onProgress);
+export async function createFile(parent, file, onProgress, extra = null) {
+  const v = await putBlob(file, onProgress, { remote: !(extra && extra.att) && wantsServer(file.type, file.size) });
   const ver = Object.assign({ v: rid(10), t: Date.now(), dev: deviceId(), name: file.name }, v);
-  return create('file', { name: file.name || 'Untitled', parent, mime: v.mime, size: v.size, cur: ver, vers: [], star: false, trashedAt: null });
+  return create('file', Object.assign({ name: file.name || 'Untitled', parent, mime: v.mime, size: v.size, cur: ver, vers: [], star: false, trashedAt: null }, extra || {}));
 }
 export async function replaceFileContent(fileId, blob) {
   const f = idx.files.get(fileId); if (!f) return;
-  const v = await putBlob(blob);
+  const v = await putBlob(blob, null, { remote: wantsServer(blob.type || f.mime, blob.size) });
   const ver = Object.assign({ v: rid(10), t: Date.now(), dev: deviceId(), name: f.name }, v);
   const vers = [f.cur].concat(f.vers || []).slice(0, 30);
   await patch(f._id, { cur: ver, vers, size: v.size, mime: v.mime });
 }
+// a new version made of pieces already on the server (Claude relay); notes written on the file stay
+export async function setFileVersion(fileId, piece, fields = {}) {
+  const f = idx.files.get(fileId); if (!f) return;
+  const ver = { v: rid(10), t: Date.now(), dev: deviceId(), name: piece.name || f.name, ch: piece.ch, size: piece.size, mime: piece.mime };
+  await patch(f._id, Object.assign({ cur: ver, vers: [f.cur].concat(f.vers || []).slice(0, 30), size: ver.size, mime: ver.mime }, fields));
+}
+export function pieceVersion(piece) { return { v: rid(10), t: Date.now(), dev: deviceId(), name: piece.name, ch: piece.ch, size: piece.size, mime: piece.mime }; }
 export async function restoreFileVersion(fileId, v) {
   const f = idx.files.get(fileId); if (!f) return;
   const old = (f.vers || []).find(x => x.v === v); if (!old) return;
@@ -343,11 +394,12 @@ export async function restoreFileVersion(fileId, v) {
 export function children(folderId, { trashed = false } = {}) {
   const folders = [], files = [], notebooks = [];
   for (const f of idx.folders.values()) if ((f.parent || 'root') === folderId && !!f.trashedAt === trashed) folders.push(f);
-  for (const f of idx.files.values()) if ((f.parent || 'root') === folderId && !!f.trashedAt === trashed) files.push(f);
+  for (const f of idx.files.values()) if ((f.parent || 'root') === folderId && !!f.trashedAt === trashed && !f.att) files.push(f);
   for (const n of idx.notebooks.values()) if (n.kind !== 'ann' && (n.parent || 'root') === folderId && !!n.trashedAt === trashed) notebooks.push(n);
   return { folders, files, notebooks };
 }
 export function isHidden(doc) {
+  if (doc && doc.att) return true;   // a file inserted into a notebook lives inside that notebook, not in the drive
   // trashed itself or inside a trashed folder
   let cur = doc, guard = 0;
   while (cur && guard++ < 64) {

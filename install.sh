@@ -75,7 +75,7 @@ cp -f "$src/server/couchdb/local.d/margin.ini" "$DIR/couchdb/local.d/"
 mkdir -p "$DIR/app"
 find "$DIR/app" -mindepth 1 -maxdepth 1 ! -name vendor -exec rm -rf {} +
 cp -a "$src/app/." "$DIR/app/"
-sed -i "s/- \"8095:80\"/- \"$PORT:80\"/" "$DIR/docker-compose.yml"
+sed -i -e "s/- \"8095:80\"/- \"$PORT:80\"/" -e "s/\[PORT:8095\]/[PORT:$PORT]/" "$DIR/docker-compose.yml"
 # the helper runs as Unraid's nobody:users (99:100): it writes backups and installs app updates
 chown -R 99:100 "$DIR/app" "$DIR/backups"
 ok "Files are in $DIR"
@@ -102,6 +102,38 @@ else
 fi
 set -a; . "$DIR/.env"; set +a
 ADMIN="$COUCHDB_ADMIN_USER:$COUCHDB_ADMIN_PASSWORD"
+
+# ---------- 3b. big files go on the hard drives, not the SSD ----------
+# Photos, videos and the PDFs of notebooks you haven't used for a while are kept in a share on the
+# Unraid array (hard drives). Your handwriting stays in the database (small, fast, on the SSD).
+FILES="${MARGIN_FILES:-}"
+if [ -z "$FILES" ]; then
+  if [ -d /boot/config/shares ] || [ -d /mnt/user ]; then   # Unraid
+    FILES=/mnt/user/margin-files
+    cfg=/boot/config/shares/margin-files.cfg
+    if [ ! -f "$cfg" ]; then
+      die "One step first: in the Unraid web page open Shares → Add Share. Name: margin-files. Primary storage: Array
+   (or Cache with the mover moving it to the Array). Click Add Share, then run this installer again."
+    fi
+    use="$(sed -n 's/^shareUseCache="\(.*\)"/\1/p' "$cfg" | head -1 || true)"
+    case "$use" in
+      prefer|only) warn "The margin-files share is set to stay on the cache SSD. In Shares → margin-files, set Primary storage to Array (or the mover to move it to the Array).";;
+      *) ok "Big files will be stored on the hard drives (share: margin-files)";;
+    esac
+  else
+    FILES="$DIR/files"
+  fi
+fi
+mkdir -p "$FILES/blobs" "$FILES/backups" "$DIR/relay"
+# move old backups from the SSD the first time
+if [ -d "$DIR/backups" ] && [ -n "$(ls -A "$DIR/backups" 2>/dev/null || true)" ] && [ -z "$(ls -A "$FILES/backups" 2>/dev/null || true)" ]; then
+  cp -a "$DIR/backups/." "$FILES/backups/" && rm -rf "$DIR/backups"/* && ok "Moved your backups to $FILES/backups"
+fi
+chown -R 99:100 "$FILES/blobs" "$FILES/backups" "$DIR/relay"
+chmod 700 "$DIR/relay"
+grep -q '^MARGIN_FILES=' "$DIR/.env" || echo "MARGIN_FILES=$FILES" >> "$DIR/.env"
+grep -q '^MARGIN_BACKUPS=' "$DIR/.env" || echo "MARGIN_BACKUPS=$FILES/backups" >> "$DIR/.env"
+grep -q '^COLD_DAYS=' "$DIR/.env" || echo "COLD_DAYS=45" >> "$DIR/.env"
 
 # ---------- 4. start ----------
 say "Starting Margin… (the first time this downloads LibreOffice for PowerPoint import, ~5–15 min)"
@@ -206,5 +238,5 @@ echo "  On your home network:                 http://$lan_ip:$PORT"
 echo
 echo "  iPad: open the address in Safari → Share → Add to Home Screen, open it from the icon,"
 echo "        then Settings → Sync → sign in as '${user}'."
-echo "  Backups: $DIR/backups (nightly)    Updates: Margin tells you in the app (Settings → Updates)."
+echo "  Backups: $FILES/backups (nightly)    Big files: $FILES (hard drives)    Updates: in the app (Settings → Updates)."
 echo

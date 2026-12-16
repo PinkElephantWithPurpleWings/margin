@@ -5,18 +5,31 @@ Margin syncs through a small server stack: CouchDB, a web server and a helper. O
 ## One-command install (Unraid)
 
 1. In Unraid, open the **Apps** tab, search **Docker Compose Manager**, and install it. You only do this once.
-2. Click the **>_** icon at the top right to open a terminal.
-3. Paste this and press Enter:
+2. Make a share for big files, so photos, videos and old notes go on the hard drives and not the SSD: **Shares → Add Share**, name it `margin-files`, set **Primary storage** to **Array**, and click **Add Share**. (Or use Cache with the mover set to move files to the Array: new files land on the SSD and move to the hard drives overnight.)
+3. Click the **>_** icon at the top right to open a terminal.
+4. Paste this and press Enter:
 
    ```bash
    bash <(curl -fsSL https://raw.githubusercontent.com/PinkElephantWithPurpleWings/margin/main/install.sh)
    ```
 
-4. Answer the questions:
+5. Answer the questions:
    - **Username / password:** what you'll sign in with on your iPad and laptop. The admin password is created for you and saved privately on the server.
    - **Private address:** if you use Caddy, the installer finds your Caddyfile, suggests `notes.<your domain>`, adds it, and restarts Caddy. If Caddy doesn't come back up afterwards, it puts your old Caddyfile back. Leave it blank to skip.
 
 The first install takes 5–15 minutes, because it downloads LibreOffice for PowerPoint import. At the end it prints the address to open.
+
+## Where your data lives
+
+- **Handwriting, notebooks and settings:** the CouchDB database in `appdata/margin` (normally the SSD). It's small and needs to sync fast.
+- **Photos, videos and big uploads:** straight to the `margin-files` share on the hard drives.
+- **Everything else that goes cold** moves to the hard drives every night (4 am by default): files nobody changed for 45 days, the PDFs and slides of notebooks nobody touched for 45 days, old versions of files, and the trash. It still opens in Margin; it just loads over the network and is then kept on the device for a while. Settings → Server storage shows how much is there and has a **Tidy up now** button.
+- **Backups** go to `margin-files/backups` every night.
+- Change the 45 days with `COLD_DAYS=…` in `appdata/margin/.env`, then run the install command again.
+
+## Unraid icons
+
+The three containers have icons on the Docker page (the Margin pen; with a purple database badge for CouchDB and an orange gear for the helper). Clicking **margin-web** → **WebUI** opens Margin.
 
 ## Updates
 

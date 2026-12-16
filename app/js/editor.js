@@ -4,12 +4,16 @@ import { icon } from './icons.js';
 import * as store from './store.js';
 import { idx, idOf, ev, pagesOf, patch, patchMany, putNew, putNewMany, loadInk, addPage, duplicatePage, snapshotPage, listSnapshots, putBlob, getBlob } from './store.js';
 import { PageView } from './pagecanvas.js';
-import { tools, tool, setMode, setColor, setWidth, setFinger, addCustomColor, MODE_LABEL, setting } from './tools.js';
+import { tools, tool, setMode, setColor, setWidth, setFinger, addCustomColor, MODE_LABEL, setting, setSetting, toggleEraser, setHlWidth, setPenStyle, setGlowColor, setCombo, saveCombo, removeCombo, setClipShape, PEN_STYLES, GLOW_COMBOS, GLOW_COLORS } from './tools.js';
 import { PEN, theme, pal, isDark } from './theme.js';
 import { toast, snack, menu, closeMenu, dialog, confirmDlg, promptText, choose, progress } from './ui.js';
-import { renderPageTo, regionsOf, pageHeight } from './render.js';
+import { renderPageTo, regionsOf, pageHeight, PAGE_SIZES, isStretch, regionAt, penFactor, GLOW as GLOW_W } from './render.js';
 import { renderPdfPage, anyRendered, imageFromBlob, pdfOf, pageAspects } from './pdfdoc.js';
 import { sync } from './sync.js';
+import { orderBetween } from './util.js';
+
+const DOCKS = ['top', 'bottom', 'left', 'right'];
+const LETTER = PAGE_SIZES.letter;   // one exported PDF page, in page widths
 
 const TEMPLATES = [['blank', 'Blank'], ['ruled', 'Ruled'], ['grid', 'Grid'], ['dots', 'Dots'], ['cornell', 'Cornell notes']];
 const SIZES = [['stretch', 'Stretchy (drag to extend)'], ['letter', 'Letter (fixed)'], ['a4', 'A4 (fixed)'], ['square', 'Square (fixed)']];
@@ -53,7 +57,10 @@ export class Editor {
     this.toolbar = this.buildToolbar();
     this.mini = h('button.ed-mini', { title: 'Show toolbar', onclick: () => this.showToolbar(true) }, icon('pen', 22));
     const body = h('div.ed-body', this.panel, h('div.ed-main', this.strip, this.scroller));
-    this.el.append(this.top, body, this.toolbar, this.mini, this.selMenu);
+    this.penDot = h('div.pen-hover');
+    this.el.append(this.top, this.toolbar, body, this.mini, this.selMenu, this.penDot);
+    const dock = localStorage.getItem('nd.tbDock');
+    this.el.dataset.dock = DOCKS.includes(dock) ? dock : 'top';
     if (nb.kind !== 'slides') this.strip.style.display = 'none';
     if (localStorage.getItem('nd.tbHidden') === '1') this.showToolbar(false);
   }
@@ -70,7 +77,7 @@ export class Editor {
     this.renderPages();
     this.offs.push(ev.on('page', d => { if (d.nb === this.nbId || this.views.has(idOf(d._id))) this.onPageDoc(d); }));
     this.offs.push(ev.on('ink', d => { const pv = this.views.get(d.pg); if (pv) pv.onDoc(d); }));
-    this.offs.push(ev.on('notebook', d => { if (idOf(d._id) === this.nbId) { this.nb = d; this.titleEl.textContent = d.name; } }));
+    this.offs.push(ev.on('notebook', d => { if (idOf(d._id) === this.nbId) { const was = JSON.stringify(this.nb.collapsed || []); this.nb = d; this.titleEl.textContent = d.name; if (JSON.stringify(d.collapsed || []) !== was) this.applyCollapse(); } }));
     this.offs.push(tools.on('change', () => this.syncToolbar()));
     this.offs.push(theme.on('change', () => { for (const pv of this.views.values()) pv.redraw(); this.syncToolbar(); }));
     this.offs.push(sync.on('status', () => this.syncStatus()));
@@ -80,7 +87,11 @@ export class Editor {
     document.addEventListener('keydown', this.onKey);
     this.onHide = () => { if (document.visibilityState === 'hidden') this.flushSnapshots(); };
     document.addEventListener('visibilitychange', this.onHide);
-    this.scroller.addEventListener('scroll', () => this.updateIndicator(), { passive: true });
+    this.scroller.addEventListener('scroll', () => { this.updateIndicator(); this.growSoon(); }, { passive: true });
+    // Apple Pencil double-tap / squeeze. Safari doesn't pass these to web pages, so they come from a
+    // native wrapper app when there is one: window.marginPencil('doubleTap' | 'squeeze').
+    this.onPencil = e => this.pencilAction(e.detail);
+    window.addEventListener('margin-pencil', this.onPencil);
     this.syncToolbar(); this.syncStatus();
     if (this.startPage) setTimeout(() => this.scrollToPage(this.startPage, false), 60);
     else {
@@ -97,6 +108,8 @@ export class Editor {
     window.removeEventListener('resize', this.onResize);
     document.removeEventListener('keydown', this.onKey);
     document.removeEventListener('visibilitychange', this.onHide);
+    window.removeEventListener('margin-pencil', this.onPencil);
+    this.closePalette(); this.closePen();
     for (const pv of this.views.values()) { if (pv.editing) pv.commitEditor(); pv.unmount(); }
     closeMenu();
     this.el.remove();
@@ -125,6 +138,7 @@ export class Editor {
     if (this.endCap.parentNode !== this.pagesEl || this.pagesEl.lastChild !== this.endCap) this.pagesEl.appendChild(this.endCap);
     this.renderEndCap();
     for (const pv of this.views.values()) { pv.layoutHeight(); this.renderPageHead(pv); }
+    this.applyCollapse();
     this.updateIndicator();
     if (this.panelOpen) this.renderPanel();
     this.renderStripSoon();
@@ -163,8 +177,11 @@ export class Editor {
       );
     } else {
       const label = p.doc ? `Page ${p.doc.p || 1}` : `Page ${n}`;
+      const file = p.doc && this.nb.kind === 'notes' ? idx.files.get(p.doc.f) : null;
       head.append(
-        h('span.pg-num', label), total ? h('span.pg-src', `of ${total}`) : null, h('div.grow'),
+        h('span.pg-num', label), file ? h('span.pg-src', file.name) : total ? h('span.pg-src', `of ${total}`) : '', h('div.grow'),
+        p.doc ? h('button.pg-hbtn.txt', { title: 'Add writing space inside this page (tap where it goes)', onclick: () => this.armGap(pv) }, icon('plus', 16), 'Space') : '',
+        this.firstOfFile(pv) ? h('button.pg-hbtn.txt', { title: 'Fold this file into one bar', onclick: () => this.setCollapsed(p.doc.f, true) }, icon('minus', 16), 'Collapse') : '',
         h('button.pg-hbtn' + (p.bm ? '.on' : ''), { title: 'Bookmark', onclick: () => this.commitPage(pv, { bm: !!p.bm }, { bm: !p.bm }, 'Bookmark') }, icon('bookmark', 17)),
         h('button.pg-hbtn', { title: 'Page options', onclick: e => this.pageMenu(pv, e.currentTarget) }, icon('more', 18)),
       );
@@ -207,6 +224,8 @@ export class Editor {
   }
   addPageMenu(anchor) {
     menu(anchor, [
+      { label: 'Insert a file (PDF, picture, PowerPoint)…', icon: 'upload', onClick: () => this.insertFile() },
+      { sep: true },
       { title: 'Add page with template' },
       ...TEMPLATES.map(([k, l]) => ({ label: l, icon: 'template', onClick: () => this.addNotesPage(null, k) })),
     ], { align: 'right' });
@@ -282,19 +301,25 @@ export class Editor {
   // ---------------- toolbar ----------------
   buildToolbar() {
     const tb = h('footer.tb');
-    const btn = (k, ic, label, title) => h('button.tb-tool', { 'data-tool': k, title: title || label, onclick: () => setMode(k) }, icon(ic, 20), h('span.tb-l', label));
+    const btn = (k, ic, label, title) => h('button.tb-tool', { 'data-tool': k, title: title || label, onclick: () => {
+      // tap Clip again to switch between a box and a freehand loop
+      if (k === 'clip' && tool().mode === 'clip') { const f = tool().clipShape === 'free' ? 'box' : 'free'; setClipShape(f); toast(f === 'free' ? 'Clip: draw a loop' : 'Clip: drag a box', 1000); return; }
+      setMode(k);
+      if (k === 'clip') toast(tool().clipShape === 'free' ? 'Clip: draw a loop around it' : 'Clip: drag a box around it (tap Clip again for a loop)', 1800);
+    } }, icon(ic, 20), h('span.tb-l', label));
     this.statusEl = h('span.tb-status');
     this.undoBtn = h('button.tb-tool', { title: 'Undo (Ctrl+Z, two-finger tap)', onclick: () => this.undo() }, icon('undo', 20), h('span.tb-l', 'Undo'));
     this.redoBtn = h('button.tb-tool', { title: 'Redo (Ctrl+Shift+Z, three-finger tap)', onclick: () => this.redo() }, icon('redo', 20), h('span.tb-l', 'Redo'));
+    const grip = h('button.tb-grip', { title: 'Drag to move the toolbar (top, bottom or sides). Tap for options.', 'aria-label': 'Move toolbar', onpointerdown: e => this.dragToolbar(e) }, icon('move', 18));
     const row1 = h('div.tb-row',
-      this.statusEl,
-      btn('pen', 'pen', 'Pen'), btn('hl', 'hl', 'Highlight'), btn('eraser', 'eraser', 'Eraser'), btn('serase', 'serase', 'Stroke erase'),
-      btn('lasso', 'lasso', 'Lasso'), btn('text', 'text', 'Text'), btn('laser', 'laser', 'Laser', 'Laser pointer (not saved)'),
+      grip, this.statusEl,
+      btn('pen', 'pen', 'Pen'), btn('glow', 'glow', 'Glow pen', 'Glow pen: writing with a soft highlight behind it'), btn('hl', 'hl', 'Highlight'), btn('eraser', 'eraser', 'Eraser'), btn('serase', 'serase', 'Stroke erase'),
+      btn('lasso', 'lasso', 'Lasso'), btn('clip', 'crop', 'Clip', 'Clip: box or loop part of a file to copy it and move it'), btn('text', 'text', 'Text'),
       h('button.tb-tool', { title: 'Insert image', onclick: () => this.insertImage() }, icon('image', 20), h('span.tb-l', 'Image')),
       h('span.tb-sep'), this.undoBtn, this.redoBtn,
     );
     this.swatches = h('div.tb-sw');
-    this.widthBtn = h('button.tb-mini', { title: 'Pen thickness', onclick: e => this.widthMenu(e.currentTarget) });
+    this.widthBtn = h('button.tb-mini.tb-size', { title: 'Size, style and colours', onclick: e => this.widthMenu(e.currentTarget) });
     this.zl = h('button.tb-mini.zl', { title: 'Reset zoom', onclick: () => this.active && this.active.resetZoom() }, '100%');
     this.clearBtn = h('button.tb-mini', { onclick: () => this.clearTap() }, 'Clear');
     this.fingerChk = h('input', { type: 'checkbox', onchange: e => setFinger(e.target.checked) });
@@ -311,6 +336,258 @@ export class Editor {
     tb.append(row1, row2);
     return tb;
   }
+  // ---- toolbar position: docked at the top (default), bottom, left or right ----
+  setDock(k) {
+    if (!DOCKS.includes(k)) return;
+    this.el.dataset.dock = k; localStorage.setItem('nd.tbDock', k);
+    if (this.onResize) this.onResize();
+  }
+  dockMenu(anchor) {
+    const cur = this.el.dataset.dock;
+    menu(anchor, [{ title: 'Toolbar position' }, ...[['top', 'Top'], ['bottom', 'Bottom'], ['left', 'Left side'], ['right', 'Right side']].map(([k, l]) => ({ label: l, checked: cur === k, onClick: () => this.setDock(k) })),
+      { sep: true }, { label: 'Hide toolbar', icon: 'eye', onClick: () => this.showToolbar(false) }]);
+  }
+  dragToolbar(e) {
+    if (e.button > 0) return;
+    e.preventDefault();
+    const tb = this.toolbar, grip = e.currentTarget, x0 = e.clientX, y0 = e.clientY;
+    const r0 = tb.getBoundingClientRect(), offX = x0 - r0.left, offY = y0 - r0.top;
+    let moved = false, pick = this.el.dataset.dock;
+    const zones = h('div.tb-zones', ...DOCKS.map(k => h('div.tb-zone', { 'data-k': k }, h('span', { top: 'Top', bottom: 'Bottom', left: 'Left', right: 'Right' }[k]))));
+    const nearest = (x, y) => {
+      const a = this.el.querySelector('.ed-body').getBoundingClientRect();
+      const d = { top: (y - a.top) / a.height, bottom: (a.bottom - y) / a.height, left: (x - a.left) / a.width, right: (a.right - x) / a.width };
+      return DOCKS.reduce((m, k) => (d[k] < d[m] ? k : m), 'top');
+    };
+    try { grip.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ }
+    const move = ev => {
+      if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 8) return;
+      if (!moved) {
+        moved = true;
+        Object.assign(tb.style, { position: 'fixed', width: r0.width + 'px', margin: '0', zIndex: '60' });
+        tb.classList.add('dragging'); this.el.appendChild(zones);
+      }
+      tb.style.left = (ev.clientX - offX) + 'px'; tb.style.top = (ev.clientY - offY) + 'px';
+      pick = nearest(ev.clientX, ev.clientY);
+      zones.querySelectorAll('.tb-zone').forEach(z => z.classList.toggle('on', z.dataset.k === pick));
+    };
+    const up = () => {
+      grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
+      if (!moved) { this.dockMenu(grip); return; }
+      for (const k of ['position', 'width', 'margin', 'zIndex', 'left', 'top']) tb.style[k] = '';
+      tb.classList.remove('dragging'); zones.remove();
+      this.setDock(pick);
+    };
+    grip.addEventListener('pointermove', move); grip.addEventListener('pointerup', up); grip.addEventListener('pointercancel', up);
+  }
+
+  // ---- Apple Pencil: hover preview, double-tap and squeeze ----
+  penHover(e, pv) {
+    if (!e) { this.penDot.classList.remove('on'); return; }
+    this.lastPen = { x: e.clientX, y: e.clientY };
+    const T = tool(), s = pv ? pv.v.s : 1, W = pv ? pv.W : 800;
+    const d = T.mode === 'eraser' ? 22 : T.mode === 'hl' ? Math.max(10, 0.02 * W * s) : Math.max(5, 2.2 * (T.width || 1) * s * 1.3);
+    const col = T.mode === 'hl' ? 'rgba(255, 214, 10, .55)' : (T.mode === 'pen' || T.mode === 'glow') ? (T.color === 'ink' ? pal().ink : (PEN[T.color] || T.color)) : 'transparent';
+    Object.assign(this.penDot.style, { width: d + 'px', height: d + 'px', background: col, transform: `translate(${e.clientX - d / 2}px, ${e.clientY - d / 2}px)` });
+    this.penDot.dataset.mode = T.mode;
+    this.penDot.classList.add('on');
+    clearTimeout(this.penDotT); this.penDotT = setTimeout(() => this.penDot.classList.remove('on'), 900);
+  }
+  pencilAction(kind) {
+    if (kind === 'doubleTap') { const m = toggleEraser(); toast(MODE_LABEL[m] || m, 700); }
+    else if (kind === 'squeeze') { if (this.pal) this.closePalette(); else this.quickPalette(); }
+  }
+  // Pencil Pro squeeze: tools, colours and sizes right next to the pen tip
+  quickPalette() {
+    this.closePalette();
+    const T = tool();
+    const x = this.lastPen ? this.lastPen.x : innerWidth / 2, y = this.lastPen ? this.lastPen.y : innerHeight / 2;
+    const done = f => () => { f(); this.closePalette(); };
+    const tb = (k, ic, l) => h('button.qp-t' + (T.mode === k ? '.on' : ''), { title: l, 'aria-label': l, onclick: done(() => setMode(k)) }, icon(ic, 20));
+    const cols = ['ink', 'blue', 'red', 'green', 'orange'].map(k => {
+      const b = h('button.qp-c' + (T.color === k ? '.on' : ''), { title: k, 'aria-label': k, onclick: done(() => this.pickColor(k)) });
+      b.style.background = k === 'ink' ? pal().ink : PEN[k]; return b;
+    });
+    const widths = [[0.7, 'Fine'], [1, 'Normal'], [1.5, 'Bold'], [2.2, 'Marker']].map(([v, l]) =>
+      h('button.qp-w' + ((T.width || 1) === v ? '.on' : ''), { title: l, 'aria-label': l, onclick: done(() => setWidth(v)) }, h('span', { style: { width: (3 + v * 3) + 'px', height: (3 + v * 3) + 'px' } })));
+    this.pal = h('div.qpal',
+      h('div.qp-row', tb('pen', 'pen', 'Pen'), tb('glow', 'glow', 'Glow pen'), tb('hl', 'hl', 'Highlighter'), tb('eraser', 'eraser', 'Eraser'), tb('lasso', 'lasso', 'Lasso'), tb('text', 'text', 'Text'),
+        h('button.qp-t', { title: 'Undo', 'aria-label': 'Undo', onclick: () => this.undo() }, icon('undo', 20))),
+      h('div.qp-row', ...cols), h('div.qp-row', ...widths));
+    document.body.appendChild(this.pal);
+    const r = this.pal.getBoundingClientRect();
+    this.pal.style.left = Math.max(8, Math.min(innerWidth - r.width - 8, x - r.width / 2)) + 'px';
+    this.pal.style.top = Math.max(8, Math.min(innerHeight - r.height - 8, y - r.height - 28)) + 'px';
+    setTimeout(() => { this.palAway = ev => { if (this.pal && !this.pal.contains(ev.target)) this.closePalette(); }; document.addEventListener('pointerdown', this.palAway, true); }, 0);
+  }
+  closePalette() {
+    if (this.pal) { this.pal.remove(); this.pal = null; }
+    if (this.palAway) { document.removeEventListener('pointerdown', this.palAway, true); this.palAway = null; }
+  }
+
+  // ---- stretchy pages: the last page grows as you scroll down (an endless vertical canvas) ----
+  growSoon() { if (!this.growT) this.growT = requestAnimationFrame(() => { this.growT = 0; this.maybeGrow(); }); }
+  maybeGrow() {
+    if (this.nb.kind !== 'notes' || !setting('autoExtend')) return;
+    const pv = this.views.get(this.order[this.order.length - 1]);
+    if (!pv || !pv.mounted || !isStretch(pv.page) || !pv.W) return;
+    const sr = this.scroller.getBoundingClientRect(), r = pv.el.getBoundingClientRect();
+    if (r.bottom - sr.bottom > sr.height * 0.6) return;            // not near the end yet
+    const screen = sr.height / pv.W;
+    const cap = pv.contentBottom() + screen * 2 + 0.3;               // at most ~2 screens past your last writing
+    if (pv.hN >= cap - 0.01) return;
+    const hN = Math.round(Math.min(cap, pv.hN + screen * 0.9) * 1e4) / 1e4;
+    const p = Object.assign({}, pv.page, { hN });
+    pv.setPage(p); idx.pages.set(pv.id, p);
+    clearTimeout(this.growSave); this.growSave = setTimeout(() => patch('pg:' + pv.id, { hN: pv.page.hN }).catch(() => {}), 1200);
+  }
+
+  // ---- insert a file (homework, handout…) after the current page, starting on a fresh export page ----
+  async insertFile() {
+    const [file] = await pickFiles({ accept: '.pdf,.ppt,.pptx,.key,.odp,image/*', multiple: false });
+    if (!file) return;
+    const { isPdf, isImage, isPptx, convertToPdf } = await import('./importer.js');
+    const { openPdfBytes, pageAspects } = await import('./pdfdoc.js');
+    if (!isPdf(file) && !isImage(file) && !isPptx(file)) { snack('Choose a PDF, a picture or a PowerPoint file.', { kind: 'err' }); return; }
+    const cur = this.currentPage();
+    const pr = progress('Inserting ' + file.name);
+    try {
+      let src = file, ars;
+      if (isPptx(file)) { pr.set(0.05, 'Converting to PDF on your server…'); src = await convertToPdf(file); }
+      const picture = isImage(src);
+      if (picture) {
+        const url = URL.createObjectURL(src);
+        const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('Could not read that picture.')); i.src = url; });
+        URL.revokeObjectURL(url); ars = [im.naturalHeight / im.naturalWidth];
+      } else {
+        pr.set(0.15, 'Reading pages…');
+        ars = await pageAspects(await openPdfBytes(new Uint8Array(await src.arrayBuffer())));
+      }
+      pr.set(0.3, 'Saving the file…');
+      const fileId = await store.createFile(this.nb.parent || 'root', src, x => pr.set(0.3 + x * 0.4), { att: this.nbId });
+      const changes = [];
+      // 1. the current note runs to the end of an export page, so the file starts on a fresh PDF page
+      if (cur && isStretch(cur.page)) {
+        const hN = Math.max(LETTER, Math.ceil((cur.contentBottom() + 0.02) / LETTER) * LETTER);
+        if (Math.abs(hN - cur.hN) > 1e-3) {
+          const before = { hN: cur.page.hN == null ? null : cur.page.hN };
+          const p = Object.assign({}, cur.page, { hN }); cur.setPage(p); idx.pages.set(cur.id, p);
+          await patch('pg:' + cur.id, { hN });
+          changes.push({ _id: 'pg:' + cur.id, before, after: { hN } });
+        }
+      }
+      // 2. the file's pages go right after it
+      const pages = pagesOf(this.nbId);
+      const i = cur ? pages.findIndex(p => idOf(p._id) === cur.id) : pages.length - 1;
+      let prev = pages[i] ? pages[i].order : '';
+      const next = pages[i + 1] ? pages[i + 1].order : '';
+      const docs = ars.map((ar, k) => { prev = orderBetween(prev, next); return { nb: this.nbId, order: prev, del: false, doc: { f: fileId, p: picture ? 0 : k + 1, ar: Math.round(ar * 1e5) / 1e5 } }; });
+      // 3. at the end of the notebook a fresh stretchy page follows, so you can keep writing
+      if (!next) docs.push({ nb: this.nbId, order: orderBetween(prev, ''), del: false, tpl: (cur && cur.page.tpl) || this.nb.tpl || setting('defaultTemplate'), size: 'stretch' });
+      pr.set(0.75, 'Adding pages…');
+      const made = [];
+      for (const d of docs) made.push(await store.create('page', d));
+      for (const id of made) changes.push({ _id: 'pg:' + id, before: { del: true }, after: { del: false } });
+      this.pushHistory({ label: 'Insert ' + file.name, changes, page: true });
+      pr.done();
+      this.renderPages();
+      const first = made[0];
+      if (first) setTimeout(() => this.scrollToPage(first), 80);
+      snack(`Inserted ${ars.length} page${ars.length === 1 ? '' : 's'} from “${file.name}”`, { ms: 3500 });
+    } catch (e) { pr.done(); console.error(e); snack(e.message || String(e), { kind: 'err' }); }
+  }
+
+  // ---- collapse a finished file: its pages fold into one bar ----
+  applyCollapse() {
+    for (const b of [...this.pagesEl.querySelectorAll('.file-bar')]) b.remove();
+    const col = new Set(this.nb.kind === 'notes' ? (this.nb.collapsed || []) : []);
+    let i = 0;
+    while (i < this.order.length) {
+      const pv = this.views.get(this.order[i]); const f = pv && pv.page.doc && pv.page.doc.f;
+      if (!f) { if (pv) pv.el.classList.remove('pg-folded'); i++; continue; }
+      const grp = [];
+      while (i < this.order.length) { const q = this.views.get(this.order[i]); if (!q || !q.page.doc || q.page.doc.f !== f) break; grp.push(q); i++; }
+      const folded = col.has(f);
+      for (const q of grp) q.el.classList.toggle('pg-folded', folded);
+      if (folded) {
+        const file = idx.files.get(f);
+        this.pagesEl.insertBefore(h('button.file-bar', { onclick: () => this.setCollapsed(f, false), title: 'Show this file again' },
+          icon('file', 18), h('b', file ? file.name : 'File'), h('span', `${grp.length} page${grp.length === 1 ? '' : 's'}`), h('div.grow'), h('span.file-bar-open', 'Expand')), grp[0].el);
+      }
+    }
+  }
+  setCollapsed(f, on) {
+    const s = new Set(this.nb.collapsed || []); if (on) s.add(f); else s.delete(f);
+    const v = [...s];
+    this.nb = Object.assign({}, this.nb, { collapsed: v });
+    patch('nb:' + this.nbId, { collapsed: v }).catch(() => {});
+    this.applyCollapse();
+    for (const pv of this.views.values()) this.renderPageHead(pv);
+    if (on) toast('File collapsed', 900);
+  }
+  firstOfFile(pv) {
+    const p = pv.page; if (!p.doc || this.nb.kind !== 'notes') return false;
+    const prev = idx.pages.get(this.order[this.order.indexOf(pv.id) - 1]);
+    return !(prev && prev.doc && prev.doc.f === p.doc.f);
+  }
+
+  // ---- writing space inside a file page (below a problem, say); it grows like a notes page ----
+  armGap(pv) {
+    if (this.gapArm) this.gapArm.el.classList.remove('gap-arm');
+    this.gapArm = pv; pv.el.classList.add('gap-arm');
+    toast('Tap the page where the space should go', 2600);
+    clearTimeout(this.gapArmT); this.gapArmT = setTimeout(() => { if (this.gapArm) { this.gapArm.el.classList.remove('gap-arm'); this.gapArm = null; } }, 15000);
+  }
+  async placeGap(pv, worldY) {
+    pv.el.classList.remove('gap-arm'); this.gapArm = null; clearTimeout(this.gapArmT);
+    const r = regionAt(pv.regions, 0.5, worldY);
+    if (!r) return;
+    if (r.kind === 'gap') { this.setPageFields(pv, { gaps: pv.page.gaps.map(g => g.id === r.gap ? Object.assign({}, g, { h: Math.round((g.h + 0.25) * 1e5) / 1e5 }) : g) }, 'Extend space'); return; }
+    if (r.kind !== 'doc') return;
+    const cut = Math.round(Math.min(r.ar - 0.01, Math.max(0.01, worldY - r.oy)) * 1e5) / 1e5;
+    const g = { id: rid(6), y: cut, h: 0.32 };
+    const newId = 'doc~' + g.id;
+    // ink on this part of the sheet that sits below the cut now belongs to the part below the new space
+    const moves = [];
+    for (const S of pv.strokes.values()) {
+      if (S.del || S.rg !== r.id) continue;
+      if ((S.box[1] + S.box[3]) / 2 - r.oy > cut) moves.push({ _id: S.id, before: { rg: r.id }, after: { rg: newId } });
+    }
+    for (const it of pv.itemList) {
+      if (it.del || (it.rg || 'doc') !== r.id) continue;
+      if (it.y + (it.h || 0.05) / 2 > cut) moves.push({ _id: it._id, before: { rg: r.id }, after: { rg: newId } });
+    }
+    const before = pv.page.gaps || null, gaps = (pv.page.gaps || []).concat([g]);
+    const p = Object.assign({}, pv.page, { gaps }); pv.setPage(p); idx.pages.set(pv.id, p);
+    for (const m of moves) pv.localPatch(m._id, m.after);
+    const map = { ['pg:' + pv.id]: { gaps } }; for (const m of moves) map[m._id] = m.after;
+    this.pushHistory({ label: 'Insert space', changes: [{ _id: 'pg:' + pv.id, before: { gaps: before }, after: { gaps } }, ...moves], pid: pv.id });
+    await patchMany(map);
+    this.pageChanged(pv); this.renderStripSoon();
+  }
+  async removeGap(pv, gid) {
+    const regions = pv.regions, gi = regions.findIndex(q => q.id === 'gap~' + gid); if (gi < 1) return;
+    const above = regions[gi - 1].id, below = 'doc~' + gid;
+    const changes = [];
+    for (const S of pv.strokes.values()) {
+      if (S.del) continue;
+      if (S.rg === 'gap~' + gid) changes.push({ _id: S.id, before: { del: false }, after: { del: true } });
+      else if (S.rg === below) changes.push({ _id: S.id, before: { rg: below }, after: { rg: above } });
+    }
+    for (const it of pv.itemList) {
+      if (it.del) continue;
+      if (it.rg === 'gap~' + gid) changes.push({ _id: it._id, before: { del: false }, after: { del: true } });
+      else if (it.rg === below) changes.push({ _id: it._id, before: { rg: below }, after: { rg: above } });
+    }
+    const before = pv.page.gaps, gaps = before.filter(g => g.id !== gid);
+    for (const c of changes) pv.localPatch(c._id, c.after);
+    const p = Object.assign({}, pv.page, { gaps }); pv.setPage(p); idx.pages.set(pv.id, p);
+    const map = { ['pg:' + pv.id]: { gaps } }; for (const c of changes) map[c._id] = c.after;
+    this.pushHistory({ label: 'Remove space', changes: [{ _id: 'pg:' + pv.id, before: { gaps: before }, after: { gaps } }, ...changes], pid: pv.id });
+    await patchMany(map);
+    this.pageChanged(pv); this.renderStripSoon();
+  }
+
   showToolbar(on) {
     this.toolbar.classList.toggle('hidden', !on);
     this.mini.classList.toggle('on', !on);
@@ -337,8 +614,10 @@ export class Editor {
     }
     const pick = h('input.sw-pick', { type: 'color', value: '#7c3aed', title: 'Custom colour', onchange: e => addCustomColor(e.target.value) });
     this.swatches.appendChild(h('label.sw.sw-add', { title: 'Custom colour' }, icon('plus', 14), pick));
-    const wl = { 0.7: 'Fine', 1: 'Normal', 1.5: 'Bold', 2.2: 'Marker' }[T.width || 1] || 'Normal';
-    clear(this.widthBtn); this.widthBtn.append(h('span.wdot', { style: { width: (3 + (T.width || 1) * 3) + 'px', height: (3 + (T.width || 1) * 3) + 'px' } }), wl);
+    const wv = T.mode === 'hl' ? (T.hlWidth || 1) : (T.width || 1), dot = Math.min(16, 3 + wv * 3);
+    const dotEl = h('span.wdot', { style: { width: dot + 'px', height: dot + 'px' } });
+    if (T.mode === 'glow') dotEl.style.boxShadow = `0 0 0 3px ${T.glowC || '#FFE45C'}`;
+    clear(this.widthBtn); this.widthBtn.append(dotEl, 'Size');
     this.fingerChk.checked = !!T.finger;
     this.el.classList.toggle('finger', !!T.finger);
     for (const pv of this.views.values()) {
@@ -356,10 +635,76 @@ export class Editor {
     if (pv && T.mode === 'lasso') { pv.recolorSel(k); return; }
     setColor(k);
   }
-  widthMenu(anchor) {
-    const cur = tool().width || 1;
-    menu(anchor, [[0.7, 'Fine'], [1, 'Normal (spec 2.2 px)'], [1.5, 'Bold'], [2.2, 'Marker']].map(([v, l]) => ({ label: l, checked: cur === v, onClick: () => setWidth(v) })));
+  widthMenu(anchor) { this.penPanel(anchor); }
+  // ---- pen / highlighter / glow pen settings: size, style, colours, combos, pressure ----
+  penPanel(anchor) {
+    if (this.pp) { this.closePen(); return; }
+    const box = h('div.penpop');
+    let quiet = false;
+    const sw = (col, on, title, fn) => { const b = h('button.pp-sw' + (on ? '.on' : ''), { title, 'aria-label': title, onclick: fn }); b.style.background = col; return b; };
+    const penCol = c => c === 'ink' ? pal().ink : (PEN[c] || c);
+    const sample = (st, wMul, col, glow, w = 200, hh = 44) => {
+      const c = h('canvas.pp-prev'); c.width = w * 2; c.height = hh * 2; c.style.width = w + 'px'; c.style.height = hh + 'px';
+      const g = c.getContext('2d'); g.scale(2, 2); g.lineCap = 'round'; g.lineJoin = 'round';
+      const pts = []; for (let i = 0; i <= 60; i++) { const t = i / 60; pts.push([10 + t * (w - 20), hh / 2 + Math.sin(t * Math.PI * 2.2) * (hh * 0.26), 0.15 + 0.85 * Math.sin(t * Math.PI)]); }
+      const base = 2.2 * wMul;
+      if (glow) { g.globalAlpha = 0.75; g.strokeStyle = glow; g.lineWidth = base * GLOW_W; g.beginPath(); pts.forEach((q, i) => g[i ? 'lineTo' : 'moveTo'](q[0], q[1])); g.stroke(); g.globalAlpha = 1; }
+      g.strokeStyle = col;
+      for (let i = 1; i < pts.length; i++) { g.lineWidth = st === 'hl' ? 14 * wMul : base * penFactor(st, pts[i][2]); g.beginPath(); g.moveTo(pts[i - 1][0], pts[i - 1][1]); g.lineTo(pts[i][0], pts[i][1]); g.stroke(); }
+      return c;
+    };
+    const render = () => {
+      clear(box);
+      const T = tool(), m = T.mode === 'hl' ? 'hl' : T.mode === 'glow' ? 'glow' : 'pen';
+      const hlCol = T.color && T.color[0] === '#' ? T.color : ({ ink: '#FFE45C', blue: '#9FD3FF', red: '#FFB0B0', green: '#AEF0B8', orange: '#FFD08A' }[T.color] || '#FFE45C');
+      const col = m === 'hl' ? hlCol : penCol(T.color);
+      const wv = m === 'hl' ? (T.hlWidth || 1) : (T.width || 1);
+      const prev = h('div.pp-prevbox', sample(m === 'hl' ? 'hl' : (T.style || 'fountain'), wv, col, m === 'glow' ? T.glowC : null, 236, 48));
+      const num = h('span.pp-num', Math.round(wv * 100) + '%');
+      const range = h('input.pp-range', { type: 'range', min: '0.4', max: m === 'hl' ? '3' : '4', step: '0.05', value: String(wv), 'aria-label': 'Size',
+        oninput: e => { const v = +e.target.value; quiet = true; (m === 'hl' ? setHlWidth : setWidth)(v); quiet = false; num.textContent = Math.round(v * 100) + '%';
+          clear(prev); prev.append(sample(m === 'hl' ? 'hl' : (tool().style || 'fountain'), v, col, m === 'glow' ? tool().glowC : null, 236, 48)); } });
+      const tabs = h('div.pp-tabs', ...[['pen', 'Pen'], ['glow', 'Glow pen'], ['hl', 'Highlighter']].map(([k, l]) => h('button' + (m === k ? '.on' : ''), { onclick: () => setMode(k) }, l)));
+      box.append(tabs, prev, h('div.pp-h', 'Size', num), h('div.pp-row', h('button.pp-step', { 'aria-label': 'Smaller', onclick: () => (m === 'hl' ? setHlWidth : setWidth)(Math.max(0.4, wv - 0.1)) }, '−'), range,
+        h('button.pp-step', { 'aria-label': 'Bigger', onclick: () => (m === 'hl' ? setHlWidth : setWidth)(Math.min(m === 'hl' ? 3 : 4, wv + 0.1)) }, '+')),
+        h('div.pp-row.pp-presets', ...(m === 'hl' ? [[0.6, 'Thin'], [1, 'Normal'], [1.6, 'Wide'], [2.4, 'Huge']] : [[0.6, 'Fine'], [1, 'Normal'], [1.5, 'Bold'], [2.2, 'Marker']]).map(([v, l]) =>
+          h('button' + (Math.abs(wv - v) < 0.01 ? '.on' : ''), { onclick: () => (m === 'hl' ? setHlWidth : setWidth)(v) }, l))));
+      if (m !== 'hl') {
+        box.append(h('div.pp-h', 'Pen style'), h('div.pp-styles', ...PEN_STYLES.map(([k, l]) =>
+          h('button.pp-style' + ((T.style || 'fountain') === k ? '.on' : ''), { onclick: () => setPenStyle(k) }, sample(k, 1.2, col, null, 96, 30), h('span', l)))));
+      }
+      if (m === 'glow') {
+        box.append(h('div.pp-h', 'Glow colour'), h('div.pp-row.pp-wrap', ...GLOW_COLORS.map(c => sw(c, T.glowC === c, c, () => setGlowColor(c))),
+          h('label.pp-sw.pp-add', { title: 'Any colour' }, icon('plus', 14), h('input', { type: 'color', value: T.glowC || '#FFE45C', onchange: e => setGlowColor(e.target.value) }))));
+        const combo = (pen, glow, label, rm) => h('div.pp-combo' + (T.color === pen && T.glowC === glow ? '.on' : ''),
+          h('button.pp-combo-b', { title: label, onclick: () => setCombo(pen, glow) }, h('span.pp-combo-g', { style: { background: glow } }, h('span.pp-combo-p', { style: { background: penCol(pen) } })), h('span', label)),
+          rm ? h('button.pp-x', { title: 'Remove this combo', 'aria-label': 'Remove', onclick: rm }, '×') : null);
+        box.append(h('div.pp-h', 'Combos'), h('div.pp-combos', ...GLOW_COMBOS.map(([l, p, g]) => combo(p, g, l)),
+          ...(T.combos || []).map((x, i) => combo(x.c, x.g, 'Mine', () => removeCombo(i))),
+          h('button.pp-save', { onclick: () => { saveCombo(); toast('Combo saved', 900); } }, icon('plus', 14), 'Save current')));
+      }
+      if (m === 'hl') box.append(h('div.pp-note', 'Pick the highlighter colour in the toolbar. Each tool keeps its own colour and size.'));
+      else box.append(h('div.pp-h', 'Pencil pressure'), h('div.pp-tabs', ...[['light', 'Light touch'], ['medium', 'Medium'], ['firm', 'Firm']].map(([k, l]) =>
+        h('button' + ((setting('pressure') || 'medium') === k ? '.on' : ''), { onclick: () => { setSetting('pressure', k); render(); } }, l))),
+        h('div.pp-note', 'Light touch: thick lines come easily. Firm: you need to press harder for thick lines.'));
+    };
+    render();
+    document.body.appendChild(box); this.pp = box;
+    const off = tools.on('change', () => { if (!quiet && this.pp === box) render(); });
+    const place = () => {
+      const a = anchor.getBoundingClientRect(), r = box.getBoundingClientRect();
+      let x = a.left + a.width / 2 - r.width / 2, y = a.bottom + 8;
+      if (y + r.height > innerHeight - 8) y = a.top - r.height - 8;
+      if (y < 8) { y = Math.max(8, Math.min(innerHeight - r.height - 8, a.top)); x = a.right + 8; if (x + r.width > innerWidth - 8) x = a.left - r.width - 8; }
+      box.style.left = Math.max(8, Math.min(innerWidth - r.width - 8, x)) + 'px'; box.style.top = Math.max(8, y) + 'px';
+    };
+    place();
+    const away = ev => { if (!box.contains(ev.target) && !anchor.contains(ev.target)) this.closePen(); };
+    const esc = ev => { if (ev.key === 'Escape') this.closePen(); };
+    setTimeout(() => { document.addEventListener('pointerdown', away, true); document.addEventListener('keydown', esc); }, 0);
+    this.ppOff = () => { off(); document.removeEventListener('pointerdown', away, true); document.removeEventListener('keydown', esc); };
   }
+  closePen() { if (this.pp) { this.pp.remove(); this.pp = null; } if (this.ppOff) { this.ppOff(); this.ppOff = null; } }
   syncUndo() { if (this.undoBtn) { this.undoBtn.disabled = !this.undoStack.length; this.redoBtn.disabled = !this.redoStack.length; } }
   syncZoom() { if (this.zl) this.zl.textContent = Math.round(((this.active && this.active.v.s) || 1) * 100) + '%'; }
   syncStatus() {
@@ -614,6 +959,11 @@ export class Editor {
       items.push({ label: 'Insert page after', icon: 'plus', onClick: () => this.addNotesPage(pv.id) });
       items.push({ label: 'Duplicate page', icon: 'dup', onClick: () => this.duplicate(pv) });
     }
+    if (p.doc) {
+      items.push({ label: 'Insert writing space…', icon: 'plus', onClick: () => this.armGap(pv) });
+      (p.gaps || []).slice().sort((a, b) => a.y - b.y).forEach((g, k) => items.push({ label: `Remove space ${k + 1} (and its writing)`, icon: 'minus', onClick: () => this.removeGap(pv, g.id) }));
+      if (this.firstOfFile(pv)) items.push({ label: 'Collapse this file', icon: 'minus', onClick: () => this.setCollapsed(p.doc.f, true) });
+    }
     if (!p.doc) {
       items.push({ label: slide ? 'Notes paper' : 'Template', icon: 'template', sub: TEMPLATES.map(([k, l]) => ({ label: l, checked: (p.tpl || 'ruled') === k, onClick: () => this.setPageFields(pv, { tpl: k }, 'Template') })) });
     }
@@ -767,7 +1117,7 @@ export class Editor {
     }
     if (mod && k === 'v') { e.preventDefault(); this.pasteHere(); return; }
     if (mod) return;
-    const map = { p: 'pen', h: 'hl', e: 'eraser', s: 'serase', l: 'lasso', t: 'text', k: 'laser' };
+    const map = { p: 'pen', g: 'glow', h: 'hl', e: 'eraser', s: 'serase', l: 'lasso', c: 'clip', t: 'text' };
     if (map[k]) { setMode(map[k]); toast(MODE_LABEL[map[k]]); return; }
     if (k === '=' || k === '+') { this.active && this.active.zoomCenter(this.active.v.s * 1.25); return; }
     if (k === '-') { this.active && this.active.zoomCenter(this.active.v.s / 1.25); return; }

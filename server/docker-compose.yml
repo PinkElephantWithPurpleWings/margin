@@ -3,7 +3,8 @@
 #
 #   web     nginx: serves the app and passes /db/ to CouchDB and /helper/ to the helper (port 8095)
 #   couchdb the database the app syncs with (NOT exposed on its own port)
-#   helper  turns PowerPoint files into PDF (LibreOffice), makes a nightly backup, and installs app updates
+#   helper  turns PowerPoint files into PDF (LibreOffice), makes a nightly backup, installs app updates,
+#           keeps big files (photos, videos, old notes' PDFs) on the hard drives, and runs the Claude relay
 #
 # Only the web container has a port. Reach it through your reverse proxy (e.g. Caddy at https://notes.yourdomain.com),
 # which is only reachable over Tailscale. Do NOT add it to the Cloudflare tunnel.
@@ -12,6 +13,8 @@ services:
     image: couchdb:3.4
     container_name: margin-couchdb
     restart: unless-stopped
+    labels:                   # icons on the Unraid Docker page
+      net.unraid.docker.icon: "https://raw.githubusercontent.com/${MARGIN_REPO:-PinkElephantWithPurpleWings/margin}/main/server/icons/unraid-db.png"
     environment:
       COUCHDB_USER: ${COUCHDB_ADMIN_USER}
       COUCHDB_PASSWORD: ${COUCHDB_ADMIN_PASSWORD}
@@ -28,6 +31,9 @@ services:
     image: nginx:1.27-alpine
     container_name: margin-web
     restart: unless-stopped
+    labels:
+      net.unraid.docker.icon: "https://raw.githubusercontent.com/${MARGIN_REPO:-PinkElephantWithPurpleWings/margin}/main/server/icons/unraid-web.png"
+      net.unraid.docker.webui: "http://[IP]:[PORT:8095]/"
     depends_on: [couchdb]
     ports:
       - "8095:80"
@@ -39,6 +45,8 @@ services:
     build: ./helper
     container_name: margin-helper
     restart: unless-stopped
+    labels:
+      net.unraid.docker.icon: "https://raw.githubusercontent.com/${MARGIN_REPO:-PinkElephantWithPurpleWings/margin}/main/server/icons/unraid-helper.png"
     depends_on: [couchdb]
     user: "99:100"            # Unraid's nobody:users, so it can update ./app and write ./backups
     environment:
@@ -50,7 +58,10 @@ services:
       COUCHDB_ADMIN_PASSWORD: ${COUCHDB_ADMIN_PASSWORD}
       BACKUP_HOUR: ${BACKUP_HOUR:-3}
       BACKUP_KEEP: ${BACKUP_KEEP:-14}
+      COLD_DAYS: ${COLD_DAYS:-45}      # notebooks/files untouched this many days move to the hard drives
       TZ: ${TZ:-America/New_York}
     volumes:
-      - ./backups:/backups
+      - ${MARGIN_BACKUPS:-./backups}:/backups
+      - ${MARGIN_FILES:-./files}:/files     # on Unraid: the margin-files share on the array (hard drives)
+      - ./relay:/relay           # Claude relay settings (Google robot key), private
       - ./app:/site            # in-app updates replace these files (the web container serves them read-only)

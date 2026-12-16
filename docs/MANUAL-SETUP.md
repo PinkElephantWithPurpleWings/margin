@@ -63,7 +63,8 @@ margin\
    - If Windows hides the name, turn on *View → File name extensions*.
 2. Open `.env` with Notepad.
 3. Replace `change-me-to-a-long-random-password` with a long random password. Generate one with your password manager and save it there as "Margin CouchDB admin".
-4. Save the file. Don't paste this password anywhere else.
+4. Make a share for big files: **Shares → Add Share**, name `margin-files`, **Primary storage: Array**. In a terminal run `mkdir -p /mnt/user/margin-files/blobs /mnt/user/margin-files/backups /mnt/user/appdata/margin/relay && chown -R 99:100 /mnt/user/margin-files /mnt/user/appdata/margin/relay`. The `MARGIN_FILES` lines in `.env` already point there.
+5. Save the file. Don't paste this password anywhere else.
 
 ## Step 4 — Start the stack
 

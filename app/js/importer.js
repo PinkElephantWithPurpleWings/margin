@@ -44,7 +44,7 @@ export function helperUrl() {
   const c = syncConfig();
   return c ? serverBase(c.url).replace(/\/db$/, '') + '/helper' : null;
 }
-async function convertToPdf(file) {
+export async function convertToPdf(file) {
   const url = helperUrl();
   if (!url) throw new Error('PowerPoint files are converted to PDF by the helper on your server. Connect to your server in Settings first, or export the deck as PDF and import that.');
   const fd = new FormData(); fd.append('file', file, file.name);

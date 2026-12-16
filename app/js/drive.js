@@ -1,5 +1,5 @@
 // The Drive: folders, files and notebooks, like Google Drive. Recent, Starred, Trash, search.
-import { h, clear, fmtSize, fmtDate, extOf, baseName, debounce, pickFiles, downloadBlob, isTouchDevice } from './util.js';
+import { h, clear, fmtSize, fmtDate, extOf, baseName, debounce, pickFiles, downloadBlob, isTouchDevice, fmtWhen } from './util.js';
 import { icon } from './icons.js';
 import * as store from './store.js';
 import { idx, ev, idOf, children, folderPath, isHidden, isInside, patch, create, getBlob, pagesOf, loadInk, localGet, localPut, replaceFileContent, restoreFileVersion, deleteForever, purgeTrash, getDB } from './store.js';
@@ -64,6 +64,7 @@ export class Drive {
       h('div.brand', h('span.brand-mark', icon('pen', 18)), h('b', 'Margin'), this.badge = h('button.sync-pill', { type: 'button', onclick: () => this.syncClick() }, this.badgeDot = h('span.sync-dot'), this.badgeTxt = h('span.sync-txt'))),
       h('button.new-btn', { onclick: e => this.newMenu(e.currentTarget) }, icon('plus', 22), 'New'),
       h('nav.navs',
+        nav('home', 'home', 'Home', '#/home'),
         nav('folder', 'folder', 'My Drive', '#/'),
         this.tree(),
         nav('notebooks', 'notebook', 'Notebooks', '#/notebooks'),
@@ -222,6 +223,7 @@ export class Drive {
     const r = this.route;
     if (r.view === 'settings') { if (!c.querySelector('.settings')) renderSettings(c, this.app); return; }
     clear(c);
+    if (r.view === 'home') { this.home(c); c.scrollTop = keep; return; }
     const g = this.gather();
     const folders = this.sorted(g.folders), notebooks = g.recent ? g.notebooks : this.sorted(g.notebooks), files = g.recent ? g.files : this.sorted(g.files);
     if (r.view === 'trash') {
@@ -352,12 +354,43 @@ export class Drive {
     this.cover(d).then(u => { if (u) { img.style.backgroundImage = `url("${u}")`; img.classList.add('has'); } });
     return this.common(el, d);
   }
+  // ---------------- Home: what Claude sent, starred things, where you left off ----------------
+  home(c) {
+    const live = d => !isHidden(d);
+    const hr = new Date().getHours();
+    c.appendChild(h('div.home-hi', h('h2', hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening'),
+      h('small', new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' }))));
+    const sec = (title, ic, list, render, more) => {
+      if (!list.length) return false;
+      c.appendChild(h('h3.sec.home-sec', icon(ic, 18), h('span', title), more ? h('a.sec-more', { href: more }, 'See all') : null));
+      const box = h('div.grid' + (list.length <= 4 ? '.quick' : ''));
+      for (const d of list) box.appendChild(render(d));
+      c.appendChild(box);
+      return true;
+    };
+    const card = d => d._id.startsWith('nb:') ? this.nbCard(d) : d._id.startsWith('fo:') ? this.folderCard(d) : this.fileCard(d);
+    const claude = [...idx.files.values()].filter(f => f.claude && live(f)).sort((a, b) => (b.claude.at || 0) - (a.claude.at || 0)).slice(0, 8);
+    const starred = [...idx.notebooks.values()].filter(n => n.star && n.kind !== 'ann' && live(n))
+      .concat([...idx.files.values()].filter(f => f.star && live(f)), [...idx.folders.values()].filter(f => f.star && live(f) && f._id !== 'fo:fromclaude'))
+      .sort((a, b) => (b.mt || 0) - (a.mt || 0));
+    const recent = [...idx.notebooks.values()].filter(n => n.kind !== 'ann' && live(n) && !n.star).sort((a, b) => (b.mt || 0) - (a.mt || 0)).slice(0, 6);
+    let any = sec('From Claude', 'sparkle', claude, card, idx.folders.get('fromclaude') ? '#/f/fromclaude' : null);
+    any = sec('Starred', 'star', starred, card, '#/starred') || any;
+    any = sec('Jump back in', 'clock', recent, card, '#/recent') || any;
+    if (!any) c.appendChild(this.welcome());
+    else if (!starred.length) c.appendChild(h('p.home-tip', icon('star', 16), 'Tip: star your class notebooks (⋯ → Star) and they stay here on Home.'));
+  }
+  claudeTag(d) {
+    if (!d.claude || !d.claude.at || Date.now() - d.claude.at > 14 * 864e5) return null;
+    return h('span.cl-tag', { title: d.claude.kind === 'updated' ? 'Claude changed this file. Your notes on it are kept.' : 'Claude added this file' },
+      icon('sparkle', 12), `Claude ${d.claude.kind === 'updated' ? 'updated' : 'added'} · ${fmtWhen(d.claude.at)}`);
+  }
   fileCard(d) {
     const [ic, cls, label] = fileIcon(d);
     const prev = h('div.f-prev.' + cls, h('span.f-badge', label), icon(ic, 34));
     const ann = idx.annBySrc.get(idOf(d._id));
     const el = h('div.card.file', prev,
-      h('div.card-t', h('b', d.name), h('small', `${fmtSize(d.size)} · ${fmtDate(d.mt)}`)),
+      h('div.card-t', h('b', d.name), this.claudeTag(d) || h('small', `${fmtSize(d.size)} · ${fmtDate(d.mt)}`)),
       ann ? h('span.ann-on', { title: 'Has handwriting' }, icon('pen', 13)) : null,
       d.star ? h('span.star-on', icon('star', 14)) : null, this.more(d));
     this.fileThumb(d).then(u => { if (u) { prev.style.backgroundImage = `url("${u}")`; prev.classList.add('has'); } });
@@ -455,6 +488,7 @@ export class Drive {
       { sep: true },
       { label: 'Notebook', icon: 'notebook', hint: 'N', onClick: () => this.newNotebookDlg(folder) },
       { label: 'Import slides (PDF / PowerPoint)', icon: 'slides', onClick: () => this.importSlidesDlg(folder) },
+      { label: 'Import from GoodNotes', icon: 'download', onClick: () => import('./goodnotes.js').then(m => m.importGoodNotes(folder)).catch(e => snack(e.message || String(e), { kind: 'err' })) },
       { sep: true },
       { label: 'Upload files', icon: 'upload', hint: 'U', onClick: () => this.upload(folder) },
       { label: 'Upload a folder', icon: 'folder', onClick: () => this.uploadFolder(folder) },
@@ -629,7 +663,7 @@ export class Drive {
   async download(d) { downloadBlob(await getBlob(d.cur), d.name); }
   async downloadFolder(d) {
     // browsers can't save folders; download each file (asks once for permission in most browsers)
-    const files = []; const walk = id => { for (const f of idx.files.values()) if (f.parent === id && !f.trashedAt) files.push(f); for (const f of idx.folders.values()) if (f.parent === id && !f.trashedAt) walk(idOf(f._id)); };
+    const files = []; const walk = id => { for (const f of idx.files.values()) if (f.parent === id && !f.trashedAt && !f.att) files.push(f); for (const f of idx.folders.values()) if (f.parent === id && !f.trashedAt) walk(idOf(f._id)); };
     walk(idOf(d._id));
     if (!files.length) { toast('No files in this folder'); return; }
     if (files.length > 3 && !(await confirmDlg(`Download ${files.length} files?`, 'Your browser will save them one by one into your Downloads folder.', { ok: 'Download' }))) return;

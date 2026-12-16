@@ -1,5 +1,30 @@
 # Margin — changes
 
+## 1.1.0 (2026-12-16)
+
+**Server change: run the install command once** (first make the `margin-files` share; see docs/SERVER-GUIDE.md).
+
+Writing
+- **Toolbar at the top**, and you can drag it (the handle on its left) to the bottom or either side. Tap the handle for a menu.
+- **Endless pages:** the last notes page grows as you scroll down. Dashed lines show where the PDF pages will break.
+- **Insert a file** (homework, handout, PowerPoint, picture) from the **+** page menu. Your current note runs to the end of its PDF page, so the file starts on a fresh page when you export.
+- **Write on file pages** and add **writing space** inside them: tap **Space**, then tap below a problem. The space grows as you write near its bottom, can be dragged bigger, and exports as a gap in the file with your notes in it.
+- **Collapse** a finished file into one bar (Collapse on its first page).
+- **Clip tool** (next to Lasso): drag a box (or tap Clip again and draw a loop) around part of a file to copy it as a picture you can move, resize or paste onto another page.
+- **Glow pen:** a pen line with a soft highlight behind it. Pick the glow colour, or use preset combos (Classic, Ocean, Rose, Mint, Sunset, Night), and save your own.
+- **Pen styles:** Fountain, Ballpoint, Fineliner and Brush. A **size slider** for pen and highlighter, and each tool remembers its own colour.
+- **Better Apple Pencil pressure:** smoother line width and a Light / Medium / Firm setting. Hover shows where the Pencil will draw.
+- Dark mode: light ink on a white slide or file gets a thin dark outline so you can see it.
+- The laser pointer button is gone.
+- Export: long pages are split into letter-size pages, and blank pages after your last writing are left out.
+
+Drive
+- **Home screen:** what Claude sent you, your starred notebooks and files, and where you left off.
+- **Claude relay:** files Claude saves to a Google Drive folder appear in Margin ("Claude added" or "Claude updated"). A changed file keeps your notes. Setup: docs/CLAUDE-RELAY.md.
+- **Big files on the hard drives:** photos, videos and big uploads go to the server's hard drives, not the SSD. Every night, files and notebooks nobody touched for 45 days, old versions and the trash move there too. Videos stream and can seek.
+- **Import from GoodNotes:** New → Import from GoodNotes takes PDFs exported from GoodNotes, or the .zip from "Export all" (folders kept). Each becomes a notebook you can keep writing in.
+- Unraid shows icons for the three Margin containers, and **WebUI** opens Margin.
+
 ## 1.0.3 (2026-12-16)
 
 - **Sign-in comes first.** Opened from your server on a device that isn't signed in yet, Margin starts with a sign-in screen, and the database address is filled in for you. "Use on this device only" skips it.

@@ -2,7 +2,7 @@
 // PDFs open straight into the writing editor (annotations live in a separate layer).
 import { h, clear, fmtSize, fmtDate, extOf, downloadBlob } from './util.js';
 import { icon } from './icons.js';
-import { idx, getBlob } from './store.js';
+import { idx, idOf, getBlob, fileStreamUrl } from './store.js';
 import { isImage, isPdf } from './importer.js';
 import { pdfOf, renderPdfPage } from './pdfdoc.js';
 import { fileIcon } from './drive.js';
@@ -42,8 +42,14 @@ export class Viewer {
         const img = h('img.v-img', { src: url, alt: f.name });
         img.addEventListener('click', () => img.classList.toggle('zoom'));
         body.appendChild(img);
-      } else if (m.startsWith('video/')) body.appendChild(h('video.v-media', { src: this.url(await getBlob(f.cur)), controls: true, playsinline: true }));
-      else if (m.startsWith('audio/')) body.appendChild(h('audio.v-audio', { src: this.url(await getBlob(f.cur)), controls: true }));
+      } else if (m.startsWith('video/') || m.startsWith('audio/')) {
+        // stream from the server (seeking works, nothing big is loaded into memory); fall back to this device's copy
+        const el = h(m.startsWith('video/') ? 'video.v-media' : 'audio.v-audio', { controls: true, playsinline: true });
+        const local = async () => { el.onerror = null; el.src = this.url(await getBlob(f.cur)); };
+        const s = fileStreamUrl(idOf(f._id));
+        if (s) { el.onerror = () => local().catch(() => {}); el.src = s; } else await local();
+        body.appendChild(el);
+      }
       else if (m.startsWith('text/') || TEXT.includes(e)) {
         const txt = await (await getBlob(f.cur)).text();
         body.appendChild(h('pre.v-text', txt.length > 2e6 ? txt.slice(0, 2e6) + '\n\n… (preview cut off)' : txt));

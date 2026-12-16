@@ -4,7 +4,7 @@ import { icon } from './icons.js';
 import { sync, syncConfig, login, logout, syncNow } from './sync.js';
 import { themePref, setThemePref } from './theme.js';
 import { setting, setSetting, tool, setFinger } from './tools.js';
-import { stats, purgeTrash, getDBName } from './store.js';
+import { stats, purgeTrash, getDBName, serverFilesOn } from './store.js';
 import { toast, confirmDlg } from './ui.js';
 import { helperUrl } from './importer.js';
 import { versionInfo, showUpdate } from './updates.js';
@@ -61,6 +61,56 @@ export function renderSettings(c, app) {
   const off = sync.on('status', () => { if (wrap.isConnected) renderSync(); else off(); });
   sec('Sync', 'Two-way live sync with CouchDB on your home server. Everything is saved on this device first, so it keeps working offline.', syncBox);
 
+  // ---- Claude relay + server storage (need the server helper, version 3+) ----
+  if (serverFilesOn()) {
+    const rb = h('div.relay-box', h('p.set-sub', 'Checking…'));
+    const drawRelay = async () => {
+      const R = await import('./relay.js');
+      let s; try { s = await R.relayStatus(); } catch (e) {
+        clear(rb); rb.appendChild(h('p.set-sub', e.message === 'old-server' ? 'Your server needs the newer server files for this. Run the installer command again on Tower (Settings → Updates tells you when).' : 'The server helper can’t be reached right now.'));
+        return;
+      }
+      clear(rb);
+      if (s.configured) {
+        rb.append(
+          h('div.sync-state', h('span.sync-dot', { 'data-kind': s.error ? 'err' : 'ok' }), h('b', s.error ? 'Problem' : 'Watching'), h('small', ` · folder “${s.folderName}” · ${s.count} file${s.count === 1 ? '' : 's'}${s.last ? ' · checked ' + fmtWhen(s.last * 1000) : ''}`)),
+          s.error ? h('p.err-text', s.error) : null,
+          h('div.set-kv', h('span', 'Robot account'), h('code', s.robot)),
+          h('div.set-acts',
+            h('button.btn.sm', { onclick: async () => { await R.relaySyncNow(); toast('Checking the folder…'); setTimeout(async () => { const n = await R.relayTick(); toast(n ? 'Done' : 'Nothing new'); drawRelay(); }, 6000); } }, icon('refresh', 16), 'Check now'),
+            h('button.btn.sm.ghost', { onclick: async () => { if (await confirmDlg('Stop the Claude relay?', 'Files already in Margin stay. The robot key is deleted from your server.', { ok: 'Stop relay', danger: true })) { await R.relayForget(); drawRelay(); } } }, 'Stop relay')));
+      } else {
+        const key = h('textarea.inp.relay-key', { rows: 4, placeholder: 'Paste the whole robot key file here (it starts with { "type": "service_account" …)', spellcheck: false });
+        const file = h('input', { type: 'file', accept: '.json,application/json', onchange: async e => { const f = e.target.files[0]; if (f) key.value = await f.text(); } });
+        const folder = h('input.inp', { placeholder: 'https://drive.google.com/drive/folders/…' });
+        const msg = h('p.set-sub');
+        rb.append(
+          h('p.set-sub', 'Files Claude saves into one Google Drive folder show up in Margin under “From Claude”. If Claude changes a file, Margin gets the new version and your notes on it stay. The step-by-step guide is in docs/CLAUDE-RELAY.md.'),
+          h('label.lbl', 'Robot key (.json)'), key, h('label.btn.sm.ghost.relay-file', icon('upload', 16), 'Choose the .json file', file),
+          h('label.lbl', 'Google Drive folder link'), folder, msg,
+          h('div.set-acts', h('button.btn.sm.primary', { onclick: async ev => {
+            ev.target.disabled = true; msg.textContent = 'Checking with Google…'; msg.className = 'set-sub';
+            try { const r = await R.relaySetup(key.value.trim(), folder.value.trim()); if (r.ok) { key.value = ''; toast(`Connected to “${r.folderName}”`); drawRelay(); } else { msg.textContent = r.error; msg.className = 'err-text'; } }
+            catch (e) { msg.textContent = 'Could not reach your server helper.'; msg.className = 'err-text'; }
+            ev.target.disabled = false;
+          } }, 'Connect')));
+      }
+    };
+    sec('Claude relay', null, rb); drawRelay();
+
+    const sb = h('div', h('p.set-sub', 'Checking…'));
+    import('./relay.js').then(async R => {
+      let u; try { u = await R.storageInfo(); } catch (e) { clear(sb); sb.appendChild(h('p.set-sub', 'Needs the newer server files (run the installer again on Tower).')); return; }
+      clear(sb);
+      sb.append(
+        h('div.set-kv', h('span', 'On the hard drives'), h('code', `${fmtSize(u.bytes)} (${u.pieces} pieces)`)),
+        h('div.set-kv', h('span', 'Last tidy-up'), h('code', u.tier && u.tier.last ? `${fmtWhen(u.tier.last * 1000)} · moved ${fmtSize(u.tier.bytes || 0)}` : 'not yet (runs every night)')),
+        u.tier && u.tier.error ? h('p.err-text', u.tier.error) : null,
+        h('div.set-acts', h('button.btn.sm', { onclick: async () => { await R.tidyNow(); toast('Moving cold files to the hard drives…'); } }, 'Tidy up now')));
+    });
+    sec('Server storage', `Photos, videos and big files are stored on your server's hard drives, not its SSD. Every night, notebooks and files nobody touched for a while (45 days by default), old versions and the trash move there too. Your handwriting stays in the fast database. Things on the hard drives open over the network and are then kept on this device for a while.`, sb);
+  }
+
   // ---- appearance ----
   sec('Appearance', null,
     select('Theme', 'Pages, ink colours and highlighter follow the theme.', [['system', 'Match system'], ['light', 'Light'], ['dark', 'Dark']], themePref, setThemePref),
@@ -69,6 +119,7 @@ export function renderSettings(c, app) {
   // ---- writing ----
   sec('Writing', null,
     toggle('Draw with finger', 'Off: finger scrolls and only Apple Pencil / stylus / mouse writes (palm rejection). Also in the toolbar.', () => tool().finger, setFinger),
+    select('Pencil pressure', 'How hard you need to press for thick lines with Apple Pencil.', [['light', 'Light touch'], ['medium', 'Medium'], ['firm', 'Firm']], () => setting('pressure') || 'medium', v => setSetting('pressure', v)),
     toggle('Hold to make a shape', 'Draw a line, circle, box or triangle and keep the pen still for half a second to straighten it.', () => setting('holdShape'), v => setSetting('holdShape', v)),
     toggle('Auto-extend pages', 'When you write near the bottom of a stretchy page or notes pad, it grows by itself.', () => setting('autoExtend'), v => setSetting('autoExtend', v)),
     toggle('Two-finger tap to undo', 'Three-finger tap redoes. Double-tap with one finger switches pen ↔ eraser.', () => setting('twoFingerUndo'), v => setSetting('twoFingerUndo', v)),
