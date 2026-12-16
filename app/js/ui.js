@@ -1,0 +1,130 @@
+// Shared UI: toast, snackbar with undo, popover menus, dialogs.
+import { h, clear } from './util.js';
+import { icon } from './icons.js';
+
+let toastEl = null, toastT = 0;
+export function toast(text, ms = 900) {
+  if (!toastEl) { toastEl = h('div.toast'); document.body.appendChild(toastEl); }
+  toastEl.textContent = text;
+  toastEl.classList.add('on');
+  clearTimeout(toastT);
+  toastT = setTimeout(() => toastEl.classList.remove('on'), ms);
+}
+
+let snackEl = null, snackT = 0;
+export function snack(text, { action = null, onAction = null, ms = 6000, kind = '' } = {}) {
+  if (!snackEl) { snackEl = h('div.snack'); document.body.appendChild(snackEl); }
+  clear(snackEl);
+  snackEl.className = 'snack' + (kind ? ' ' + kind : '');
+  snackEl.appendChild(h('span.snack-t', text));
+  if (action) snackEl.appendChild(h('button.snack-b', { onclick: () => { hideSnack(); onAction && onAction(); } }, action));
+  snackEl.appendChild(h('button.snack-x', { 'aria-label': 'Dismiss', onclick: hideSnack }, icon('x', 16)));
+  requestAnimationFrame(() => snackEl.classList.add('on'));
+  clearTimeout(snackT);
+  snackT = setTimeout(hideSnack, ms);
+}
+export function hideSnack() { if (snackEl) snackEl.classList.remove('on'); }
+
+// ---------- popover menu ----------
+let menuEl = null, menuClose = null;
+export function closeMenu() { if (menuEl) { menuEl.remove(); menuEl = null; } if (menuClose) { document.removeEventListener('pointerdown', menuClose, true); menuClose = null; } }
+// items: [{label, icon, onClick, danger, disabled, sub:[...], sep:true, checked}]
+export function menu(anchor, items, { align = 'left', at = null } = {}) {
+  closeMenu();
+  const el = h('div.menu', { role: 'menu' });
+  const render = (list) => {
+    clear(el);
+    for (const it of list) {
+      if (!it) continue;
+      if (it.sep) { el.appendChild(h('div.menu-sep')); continue; }
+      if (it.title) { el.appendChild(h('div.menu-title', it.title)); continue; }
+      const b = h('button.menu-item', { role: 'menuitem', disabled: !!it.disabled, class: 'menu-item' + (it.danger ? ' danger' : '') + (it.checked ? ' checked' : '') },
+        it.icon ? icon(it.icon, 18) : h('span.ic'), h('span.menu-l', it.label), it.hint ? h('span.menu-h', it.hint) : null, it.sub ? icon('chevR', 16) : (it.checked ? icon('check', 16) : null));
+      b.addEventListener('click', e => {
+        e.stopPropagation();
+        if (it.sub) { render([{ label: 'Back', icon: 'chevL', onClick: () => render(list), keep: true }, { sep: true }].concat(it.sub)); return; }
+        if (!it.keep) closeMenu();
+        it.onClick && it.onClick();
+      });
+      el.appendChild(b);
+    }
+  };
+  render(items);
+  document.body.appendChild(el);
+  const r = at ? { left: at[0], right: at[0], top: at[1], bottom: at[1] } : anchor.getBoundingClientRect();
+  const mw = el.offsetWidth, mh = el.offsetHeight, vw = innerWidth, vh = innerHeight;
+  let x = align === 'right' ? r.right - mw : r.left;
+  let y = r.bottom + 6;
+  if (y + mh > vh - 8) y = Math.max(8, r.top - mh - 6);
+  x = Math.max(8, Math.min(vw - mw - 8, x));
+  el.style.left = x + 'px'; el.style.top = y + 'px';
+  menuEl = el;
+  menuClose = e => { if (!el.contains(e.target) && (!anchor || !anchor.contains(e.target))) closeMenu(); };
+  setTimeout(() => document.addEventListener('pointerdown', menuClose, true), 0);
+  return el;
+}
+
+// ---------- dialogs ----------
+export function dialog({ title, body, actions = [], wide = false, onClose = null }) {
+  const back = h('div.dlg-back');
+  const box = h('div.dlg' + (wide ? '.wide' : ''), { role: 'dialog', 'aria-modal': 'true' });
+  const close = (v) => { back.classList.remove('on'); setTimeout(() => back.remove(), 180); document.removeEventListener('keydown', key); onClose && onClose(v); };
+  const key = e => { if (e.key === 'Escape') close(null); };
+  document.addEventListener('keydown', key);
+  box.appendChild(h('div.dlg-h', h('h2', title), h('button.icon-btn', { 'aria-label': 'Close', onclick: () => close(null) }, icon('x', 18))));
+  const b = h('div.dlg-b'); if (body) b.append(...[].concat(body)); box.appendChild(b);
+  if (actions.length) {
+    const f = h('div.dlg-f');
+    for (const a of actions) f.appendChild(h('button.btn' + (a.primary ? '.primary' : '') + (a.danger ? '.danger' : ''), { onclick: () => { const r = a.onClick ? a.onClick() : a.value; if (r !== false) close(a.value); } }, a.label));
+    box.appendChild(f);
+  }
+  back.appendChild(box);
+  back.addEventListener('pointerdown', e => { if (e.target === back) close(null); });
+  document.body.appendChild(back);
+  requestAnimationFrame(() => back.classList.add('on'));
+  return { close, box, body: b };
+}
+export function promptText(title, { value = '', placeholder = '', ok = 'Save', select = true } = {}) {
+  return new Promise(res => {
+    const inp = h('input.inp', { value, placeholder, type: 'text' });
+    let done = false;
+    const d = dialog({
+      title, body: inp, onClose: v => { if (!done) res(null); },
+      actions: [{ label: 'Cancel', value: null }, { label: ok, primary: true, onClick: () => { done = true; res(inp.value.trim() || null); } }],
+    });
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') { done = true; res(inp.value.trim() || null); d.close(); } });
+    setTimeout(() => { inp.focus(); if (select) { const dot = value.lastIndexOf('.'); inp.setSelectionRange(0, dot > 0 ? dot : value.length); } }, 50);
+  });
+}
+export function confirmDlg(title, text, { ok = 'OK', danger = false } = {}) {
+  return new Promise(res => {
+    let done = false;
+    dialog({ title, body: h('p.dlg-text', text), onClose: () => { if (!done) res(false); },
+      actions: [{ label: 'Cancel', value: false }, { label: ok, primary: !danger, danger, onClick: () => { done = true; res(true); } }] });
+  });
+}
+export function choose(title, options, { text = '' } = {}) {
+  // options: [{label, value, icon, desc}]
+  return new Promise(res => {
+    let done = false;
+    const list = h('div.choose');
+    const d = dialog({ title, body: [text ? h('p.dlg-text', text) : null, list].filter(Boolean), onClose: () => { if (!done) res(null); } });
+    for (const o of options) {
+      list.appendChild(h('button.choose-o', { onclick: () => { done = true; res(o.value); d.close(); } },
+        o.icon ? icon(o.icon, 22) : null, h('span.choose-t', h('b', o.label), o.desc ? h('small', o.desc) : null)));
+    }
+  });
+}
+
+// progress overlay for long operations
+export function progress(title) {
+  const bar = h('div.prog-bar', h('div.prog-fill'));
+  const txt = h('div.prog-t', title);
+  const el = h('div.prog', txt, bar);
+  document.body.appendChild(el);
+  requestAnimationFrame(() => el.classList.add('on'));
+  return {
+    set(f, t) { bar.firstChild.style.width = Math.round(Math.max(0, Math.min(1, f)) * 100) + '%'; if (t) txt.textContent = t; },
+    done() { el.classList.remove('on'); setTimeout(() => el.remove(), 200); },
+  };
+}

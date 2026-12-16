@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#F5F6F9">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Margin">
+  <title>Margin</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="css/app.css">
+  <script>
+    // If this page runs somewhere that blocks localStorage (some embedded frames), use a stand-in
+    // kept in memory so the app still starts instead of failing silently.
+    (function () {
+      try { if (/[?&]memory\b/.test(location.search)) throw 0; var k = '__nd_t'; window.localStorage.setItem(k, '1'); window.localStorage.removeItem(k); return; } catch (e) {} // ?memory = test this path
+      var m = {}, shim = { getItem: function (k) { return k in m ? m[k] : null; }, setItem: function (k, v) { m[k] = String(v); }, removeItem: function (k) { delete m[k]; }, clear: function () { m = {}; }, key: function (i) { return Object.keys(m)[i] || null; } };
+      Object.defineProperty(shim, 'length', { get: function () { return Object.keys(m).length; } });
+      try { Object.defineProperty(window, 'localStorage', { configurable: true, value: shim }); } catch (e) {}
+      window.__ndMemoryOnly = true;
+    })();
+    // Startup watchdog: if something goes wrong, say so on the loading screen instead of spinning forever.
+    window.__boot = 'loading the app';
+    (function () {
+      function say(msg) { var p = document.querySelector('#splash p'); if (p) { p.textContent = msg; p.className = 'splash-err'; } }
+      window.__bootFail = say;
+      window.addEventListener('error', function (e) { if (document.getElementById('splash')) say('Could not start (' + window.__boot + '): ' + (e.message || 'script error') + (e.filename ? ' — ' + e.filename.split('/').pop() + ':' + e.lineno : '')); });
+      window.addEventListener('unhandledrejection', function (e) { if (document.getElementById('splash')) say('Could not start (' + window.__boot + '): ' + ((e.reason && e.reason.message) || e.reason)); });
+      setTimeout(function () { if (document.getElementById('splash') && !document.querySelector('#splash .splash-err')) say('Still starting… stuck at: ' + window.__boot + '. Try reloading.'); }, 20000);
+    })();
+    // set the theme before first paint so there is no white flash in dark mode
+    (function () { try { var q = new URLSearchParams(location.search).get('theme'); if (q) localStorage.setItem('nd.theme', q); var p = localStorage.getItem('nd.theme') || 'system'; var d = p === 'dark' || (p === 'system' && matchMedia('(prefers-color-scheme: dark)').matches); document.documentElement.dataset.theme = d ? 'dark' : 'light'; } catch (e) {} })();
+  </script>
+</head>
+<body>
+  <div id="splash"><div class="splash-mark"><svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></div><b>Margin</b><p>Opening your notes…</p></div>
+  <div id="app"></div>
+  <noscript>Margin needs JavaScript.</noscript>
+  <script type="module" src="js/main.js" onerror="window.__bootFail && window.__bootFail('Could not load the app files. Check your connection and reload.')"></script>
+</body>
+</html>

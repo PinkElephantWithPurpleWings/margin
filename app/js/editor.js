@@ -1,0 +1,781 @@
+// Notebook editor: pages, bottom toolbar, undo/redo, selection menu, page panel, slide strip.
+import { h, clear, debounce, fmtWhen, rid, pickFiles, downloadBlob, baseName } from './util.js';
+import { icon } from './icons.js';
+import * as store from './store.js';
+import { idx, idOf, ev, pagesOf, patch, patchMany, putNew, putNewMany, loadInk, addPage, duplicatePage, snapshotPage, listSnapshots, putBlob, getBlob } from './store.js';
+import { PageView } from './pageview.js';
+import { tools, tool, setMode, setColor, setWidth, setFinger, addCustomColor, MODE_LABEL, setting } from './tools.js';
+import { PEN, theme, pal, isDark } from './theme.js';
+import { toast, snack, menu, closeMenu, dialog, confirmDlg, promptText, choose, progress } from './ui.js';
+import { renderPageTo, regionsOf, pageHeight } from './render.js';
+import { renderPdfPage, anyRendered, imageFromBlob, pdfOf, pageAspects } from './pdfdoc.js';
+import { sync } from './sync.js';
+
+const TEMPLATES = [['blank', 'Blank'], ['ruled', 'Ruled'], ['grid', 'Grid'], ['dots', 'Dots'], ['cornell', 'Cornell notes']];
+const SIZES = [['stretch', 'Stretchy (drag to extend)'], ['letter', 'Letter (fixed)'], ['a4', 'A4 (fixed)'], ['square', 'Square (fixed)']];
+
+export class Editor {
+  constructor(app, nbId, { pageId = null } = {}) {
+    this.app = app; this.nbId = nbId; this.nb = idx.notebooks.get(nbId);
+    this.views = new Map(); this.order = [];
+    this.undoStack = []; this.redoStack = [];
+    this.images = new Map(); this.imgWant = new Map();
+    this.active = null; this.dirty = new Set(); this.thumbs = new Map();
+    this.offs = [];
+    this.startPage = pageId;
+    this.el = h('div.editor' + (this.nb && this.nb.kind === 'slides' ? '.slides' : ''));
+    this.build();
+  }
+
+  // ---------------- layout ----------------
+  build() {
+    const nb = this.nb;
+    this.titleEl = h('button.ed-title', { title: 'Rename', onclick: () => this.rename() }, nb.name);
+    this.pageInd = h('span.ed-pageind');
+    this.top = h('header.ed-top',
+      h('button.icon-btn', { 'aria-label': 'Back', title: 'Back', onclick: () => this.app.back() }, icon('back')),
+      this.titleEl,
+      h('div.grow'),
+      this.pageInd,
+      h('button.icon-btn', { title: 'Pages', 'aria-label': 'Pages', onclick: () => this.togglePanel() }, icon('pages')),
+      nb.kind === 'notes' ? h('button.icon-btn', { title: 'Add page', 'aria-label': 'Add page', onclick: e => this.addPageMenu(e.currentTarget) }, icon('plus')) : null,
+      h('button.icon-btn', { title: 'Export PDF', 'aria-label': 'Export', onclick: () => this.exportPdf() }, icon('export')),
+      h('button.icon-btn', { title: 'More', 'aria-label': 'More', onclick: e => this.moreMenu(e.currentTarget) }, icon('more')),
+    );
+    this.strip = h('div.ed-strip');
+    this.scroller = h('main.ed-scroll');
+    this.pagesEl = h('div.ed-pages');
+    this.scroller.appendChild(this.pagesEl);
+    this.endCap = h('div.ed-endcap');
+    this.pagesEl.appendChild(this.endCap);
+    this.panel = h('aside.ed-panel', h('div.ed-panel-h', h('b', 'Pages'), h('button.icon-btn', { onclick: () => this.togglePanel(false) }, icon('x', 18))), h('div.ed-panel-list'));
+    this.selMenu = h('div.selmenu');
+    this.toolbar = this.buildToolbar();
+    this.mini = h('button.ed-mini', { title: 'Show toolbar', onclick: () => this.showToolbar(true) }, icon('pen', 22));
+    const body = h('div.ed-body', this.panel, h('div.ed-main', this.strip, this.scroller));
+    this.el.append(this.top, body, this.toolbar, this.mini, this.selMenu);
+    if (nb.kind !== 'slides') this.strip.style.display = 'none';
+    if (localStorage.getItem('nd.tbHidden') === '1') this.showToolbar(false);
+  }
+
+  async mount(container) {
+    container.appendChild(this.el);
+    this.io = new IntersectionObserver(ents => {
+      for (const e of ents) {
+        const pv = this.views.get(e.target.dataset.id); if (!pv) continue;
+        if (e.isIntersecting) pv.mount(); else pv.unmount();
+      }
+      this.updateIndicator();
+    }, { root: this.scroller, rootMargin: '120% 0px 120% 0px' });
+    this.renderPages();
+    this.offs.push(ev.on('page', d => { if (d.nb === this.nbId || this.views.has(idOf(d._id))) this.onPageDoc(d); }));
+    this.offs.push(ev.on('ink', d => { const pv = this.views.get(d.pg); if (pv) pv.onDoc(d); }));
+    this.offs.push(ev.on('notebook', d => { if (idOf(d._id) === this.nbId) { this.nb = d; this.titleEl.textContent = d.name; } }));
+    this.offs.push(tools.on('change', () => this.syncToolbar()));
+    this.offs.push(theme.on('change', () => { for (const pv of this.views.values()) pv.redraw(); this.syncToolbar(); }));
+    this.offs.push(sync.on('status', () => this.syncStatus()));
+    this.onResize = debounce(() => { for (const pv of this.views.values()) { pv.layoutHeight(); if (pv.mounted) pv.redraw(); } }, 120);
+    window.addEventListener('resize', this.onResize);
+    this.onKey = e => this.key(e);
+    document.addEventListener('keydown', this.onKey);
+    this.onHide = () => { if (document.visibilityState === 'hidden') this.flushSnapshots(); };
+    document.addEventListener('visibilitychange', this.onHide);
+    this.scroller.addEventListener('scroll', () => this.updateIndicator(), { passive: true });
+    this.syncToolbar(); this.syncStatus();
+    if (this.startPage) setTimeout(() => this.scrollToPage(this.startPage, false), 60);
+    else {
+      const last = localStorage.getItem('nd.lastpage.' + this.nbId);
+      if (last && this.views.has(last)) setTimeout(() => this.scrollToPage(last, false), 60);
+    }
+    this.renderStrip();
+  }
+  destroy() {
+    this.flushSnapshots();
+    this.saveCover();
+    for (const o of this.offs) o();
+    this.io && this.io.disconnect();
+    window.removeEventListener('resize', this.onResize);
+    document.removeEventListener('keydown', this.onKey);
+    document.removeEventListener('visibilitychange', this.onHide);
+    for (const pv of this.views.values()) { if (pv.editing) pv.commitEditor(); pv.unmount(); }
+    closeMenu();
+    this.el.remove();
+  }
+
+  pageWidth() { return Math.min(this.scroller.clientWidth - 24, 980); }
+
+  // ---------------- pages ----------------
+  renderPages() {
+    const pages = pagesOf(this.nbId);
+    const want = pages.map(p => idOf(p._id));
+    // remove views no longer present
+    for (const [id, pv] of this.views) if (!want.includes(id)) { this.io.unobserve(pv.el); pv.unmount(); pv.el.remove(); this.views.delete(id); }
+    let prev = null;
+    pages.forEach((p, i) => {
+      const id = idOf(p._id);
+      let pv = this.views.get(id);
+      if (!pv) { pv = new PageView(this, p); this.views.set(id, pv); this.io.observe(pv.el); }
+      else if (pv.page !== p) pv.setPage(p);
+      pv.index = i;
+      const ref = prev ? prev.el.nextSibling : this.pagesEl.firstChild;
+      if (pv.el !== ref) this.pagesEl.insertBefore(pv.el, ref);
+      prev = pv;
+    });
+    this.order = want;
+    if (this.endCap.parentNode !== this.pagesEl || this.pagesEl.lastChild !== this.endCap) this.pagesEl.appendChild(this.endCap);
+    this.renderEndCap();
+    for (const pv of this.views.values()) { pv.layoutHeight(); this.renderPageHead(pv); }
+    this.updateIndicator();
+    if (this.panelOpen) this.renderPanel();
+    this.renderStripSoon();
+  }
+  onPageDoc(d) {
+    const id = idOf(d._id), pv = this.views.get(id);
+    if (d._deleted || d.del || d.nb !== this.nbId) { this.renderPages(); return; }
+    if (!pv) { this.renderPages(); return; }
+    const orderChanged = pv.page.order !== d.order;
+    pv.setPage(d);
+    if (orderChanged) this.renderPages();
+    else { this.renderPageHead(pv); this.renderStripSoon(); }
+  }
+  renderEndCap() {
+    clear(this.endCap);
+    const kind = this.nb.kind;
+    if (kind === 'notes') {
+      this.endCap.append(h('button.endcap-btn', { onclick: () => this.addNotesPage() }, icon('plus', 18), 'Add page'));
+    } else if (kind === 'slides') {
+      const n = this.order.length;
+      this.endCap.append(h('div.endcap-note', n ? `${n} slide${n === 1 ? '' : 's'} · swipe a slide sideways to delete it` : 'All slides deleted.'));
+    }
+  }
+  renderPageHead(pv) {
+    const p = pv.page, head = pv.head; clear(head);
+    const n = this.order.indexOf(pv.id) + 1, total = this.order.length;
+    if (p.slide) {
+      const f = idx.files.get(p.slide.f);
+      head.append(
+        h('span.pg-num', `Slide ${p.slide.p}`),
+        h('span.pg-src', f ? f.name : (this.nb.deck || '')),
+        h('div.grow'),
+        h('button.pg-hbtn', { title: p.layout === 'beside' ? 'Notes below' : 'Notes beside', onclick: () => this.toggleLayout(pv) }, icon(p.layout === 'beside' ? 'layoutBelow' : 'layoutBeside', 18)),
+        h('button.pg-hbtn' + (p.bm ? '.on' : ''), { title: 'Bookmark', onclick: () => this.commitPage(pv, { bm: !!p.bm }, { bm: !p.bm }, 'Bookmark') }, icon('bookmark', 17)),
+        h('button.pg-hbtn', { title: 'Slide options', onclick: e => this.pageMenu(pv, e.currentTarget) }, icon('more', 18)),
+      );
+    } else {
+      const label = p.doc ? `Page ${p.doc.p || 1}` : `Page ${n}`;
+      head.append(
+        h('span.pg-num', label), total ? h('span.pg-src', `of ${total}`) : null, h('div.grow'),
+        h('button.pg-hbtn' + (p.bm ? '.on' : ''), { title: 'Bookmark', onclick: () => this.commitPage(pv, { bm: !!p.bm }, { bm: !p.bm }, 'Bookmark') }, icon('bookmark', 17)),
+        h('button.pg-hbtn', { title: 'Page options', onclick: e => this.pageMenu(pv, e.currentTarget) }, icon('more', 18)),
+      );
+    }
+  }
+  loadInk(pid) { return loadInk(pid); }
+  scrollToPage(pid, smooth = true) {
+    const pv = this.views.get(pid); if (!pv) return;
+    this.scroller.scrollTo({ top: pv.el.offsetTop - 8, behavior: smooth ? 'smooth' : 'auto' });
+  }
+  currentPage() {
+    const mid = this.scroller.scrollTop + this.scroller.clientHeight * 0.35;
+    let best = null;
+    for (const id of this.order) { const pv = this.views.get(id); if (!pv) continue; if (pv.el.offsetTop <= mid) best = pv; else break; }
+    return best || this.views.get(this.order[0]);
+  }
+  updateIndicator() {
+    const pv = this.currentPage();
+    if (!pv) { this.pageInd.textContent = ''; return; }
+    const n = this.order.indexOf(pv.id) + 1;
+    this.pageInd.textContent = `${n} / ${this.order.length}`;
+    if (this.curPid !== pv.id) {
+      this.curPid = pv.id;
+      localStorage.setItem('nd.lastpage.' + this.nbId, pv.id);
+      this.highlightStrip();
+      if (!this.active || !this.active.mounted) this.activate(pv, true);
+    }
+  }
+  activate(pv, quiet) { if (this.active === pv) return; this.active = pv; this.syncZoom(); }
+  zoomChanged(pv) { if (pv === this.active) this.syncZoom(); }
+
+  async addNotesPage(after = null, tpl = null) {
+    const last = this.order.length ? idx.pages.get(after || this.order[this.order.length - 1]) : null;
+    const f = { tpl: tpl || (last && last.tpl) || this.nb.tpl || setting('defaultTemplate'), size: (last && last.size) || this.nb.size || 'stretch' };
+    const id = await addPage(this.nbId, f, after ? { after } : {});
+    this.pushHistory({ label: 'Add page', changes: [{ _id: 'pg:' + id, before: { del: true }, after: { del: false } }], page: true });
+    this.renderPages();
+    setTimeout(() => this.scrollToPage(id), 50);
+    return id;
+  }
+  addPageMenu(anchor) {
+    menu(anchor, [
+      { title: 'Add page with template' },
+      ...TEMPLATES.map(([k, l]) => ({ label: l, icon: 'template', onClick: () => this.addNotesPage(null, k) })),
+    ], { align: 'right' });
+  }
+
+  // ---------------- history (undo / redo) ----------------
+  // changes: [{_id, before:{fields}, after:{fields}, create?: newDoc}]
+  async commit(label, changes, pv, applyLocal) {
+    if (!changes.length) return;
+    const creates = changes.filter(c => c.create).map(c => c.create);
+    const patches = {};
+    for (const c of changes) if (!c.create) patches[c._id] = c.after;
+    if (applyLocal && pv) for (const c of changes) if (!c.create) pv.localPatch(c._id, c.after);
+    this.pushHistory({ label, changes: changes.map(c => ({ _id: c._id, before: c.before, after: c.after })), pid: pv ? pv.id : null });
+    try {
+      if (creates.length) {
+        const docs = await putNewMany(creates.map(d => { const o = Object.assign({}, d); delete o._rev; return o; }));
+        if (pv) for (const d of docs) { if (d._id.startsWith('it:')) { const it = pv.items.get(d._id); if (it) it._rev = d._rev; } else { const S = pv.strokes.get(d._id); if (S) S.doc._rev = d._rev; } }
+      }
+      if (Object.keys(patches).length) await patchMany(patches);
+    } catch (e) { console.error(e); toast('Could not save — retrying'); setTimeout(() => this.retrySave(creates, patches), 2000); }
+    if (pv) this.pageChanged(pv);
+  }
+  async retrySave(creates, patches) {
+    try { if (creates.length) await putNewMany(creates); if (Object.keys(patches).length) await patchMany(patches); } catch (e) { console.error(e); }
+  }
+  pushHistory(entry) { this.undoStack.push(entry); if (this.undoStack.length > 300) this.undoStack.shift(); this.redoStack = []; this.syncUndo(); }
+  async undo() { const e = this.undoStack.pop(); if (!e) { toast('Nothing to undo'); return; } await this.applyEntry(e, 'before'); this.redoStack.push(e); this.syncUndo(); }
+  async redo() { const e = this.redoStack.pop(); if (!e) { toast('Nothing to redo'); return; } await this.applyEntry(e, 'after'); this.undoStack.push(e); this.syncUndo(); }
+  async applyEntry(e, side) {
+    for (const pv of this.views.values()) if (pv.sel) pv.clearSel();
+    const map = {};
+    let touchedPages = false;
+    for (const c of e.changes) {
+      map[c._id] = c[side];
+      if (c._id.startsWith('pg:')) { touchedPages = true; continue; }
+      const pid = c._id.split(':')[1]; const pv = this.views.get(pid);
+      if (pv) pv.localPatch(c._id, c[side]);
+    }
+    if (touchedPages) {
+      for (const c of e.changes) if (c._id.startsWith('pg:')) { const p = idx.pages.get(idOf(c._id)); if (p) { const np = Object.assign({}, p, c[side]); idx.pages.set(idOf(c._id), np); const pv = this.views.get(idOf(c._id)); if (pv && !np.del) pv.setPage(np); } }
+      this.renderPages();
+    }
+    await patchMany(map);
+    if (e.label) toast((side === 'before' ? 'Undo ' : 'Redo ') + e.label.toLowerCase(), 800);
+    const pid = e.pid || (e.changes[0] && e.changes[0]._id.startsWith('pg:') ? idOf(e.changes[0]._id) : null);
+    const pv = pid && this.views.get(pid);
+    if (pv) this.pageChanged(pv);
+  }
+  async commitPage(pv, before, after, label) {
+    const p = Object.assign({}, pv.page, after);
+    pv.setPage(p); idx.pages.set(pv.id, p);
+    this.pushHistory({ label, changes: [{ _id: 'pg:' + pv.id, before, after }], pid: pv.id });
+    await patch('pg:' + pv.id, after);
+    this.renderPageHead(pv); this.renderStripSoon();
+  }
+  setPageFields(pv, fields, label) {
+    const before = {}; for (const k in fields) before[k] = pv.page[k] == null ? null : pv.page[k];
+    return this.commitPage(pv, before, fields, label);
+  }
+  dropRecentDots(pv, n) {
+    // finger double-tap with finger drawing on: remove the 1–2 dots the taps drew
+    const recent = pv.list.filter(S => !S.del && S.local.length <= 2 && Date.now() - S.t < 1500);
+    const ids = recent.slice(-2).map(S => S.id);
+    if (!ids.length) return;
+    for (const id of ids) pv.localPatch(id, { del: true });
+    patchMany(Object.fromEntries(ids.map(id => [id, { del: true }])));
+    // drop their history entries too
+    this.undoStack = this.undoStack.filter(e => !e.changes.some(c => ids.includes(c._id)));
+    this.syncUndo();
+  }
+
+  // ---------------- toolbar ----------------
+  buildToolbar() {
+    const tb = h('footer.tb');
+    const btn = (k, ic, label, title) => h('button.tb-tool', { 'data-tool': k, title: title || label, onclick: () => setMode(k) }, icon(ic, 20), h('span.tb-l', label));
+    this.statusEl = h('span.tb-status');
+    this.undoBtn = h('button.tb-tool', { title: 'Undo (Ctrl+Z, two-finger tap)', onclick: () => this.undo() }, icon('undo', 20), h('span.tb-l', 'Undo'));
+    this.redoBtn = h('button.tb-tool', { title: 'Redo (Ctrl+Shift+Z, three-finger tap)', onclick: () => this.redo() }, icon('redo', 20), h('span.tb-l', 'Redo'));
+    const row1 = h('div.tb-row',
+      this.statusEl,
+      btn('pen', 'pen', 'Pen'), btn('hl', 'hl', 'Highlight'), btn('eraser', 'eraser', 'Eraser'), btn('serase', 'serase', 'Stroke erase'),
+      btn('lasso', 'lasso', 'Lasso'), btn('text', 'text', 'Text'), btn('laser', 'laser', 'Laser', 'Laser pointer (not saved)'),
+      h('button.tb-tool', { title: 'Insert image', onclick: () => this.insertImage() }, icon('image', 20), h('span.tb-l', 'Image')),
+      h('span.tb-sep'), this.undoBtn, this.redoBtn,
+    );
+    this.swatches = h('div.tb-sw');
+    this.widthBtn = h('button.tb-mini', { title: 'Pen thickness', onclick: e => this.widthMenu(e.currentTarget) });
+    this.zl = h('button.tb-mini.zl', { title: 'Reset zoom', onclick: () => this.active && this.active.resetZoom() }, '100%');
+    this.clearBtn = h('button.tb-mini', { onclick: () => this.clearTap() }, 'Clear');
+    this.fingerChk = h('input', { type: 'checkbox', onchange: e => setFinger(e.target.checked) });
+    this.pasteBtn = h('button.tb-mini', { title: 'Paste', onclick: () => this.pasteHere() }, icon('paste', 18), 'Paste');
+    const row2 = h('div.tb-row',
+      this.swatches, this.widthBtn, h('span.tb-sep'),
+      h('button.tb-mini', { title: 'Zoom out', onclick: () => this.active && this.active.zoomCenter(this.active.v.s / 1.5) }, '−'),
+      this.zl,
+      h('button.tb-mini', { title: 'Zoom in', onclick: () => this.active && this.active.zoomCenter(this.active.v.s * 1.5) }, '+'),
+      h('span.tb-sep'), this.clearBtn, h('label.tb-chk', this.fingerChk, 'Finger'), this.pasteBtn,
+      h('div.grow'),
+      h('button.tb-mini', { title: 'Hide toolbar', onclick: () => this.showToolbar(false) }, 'Hide'),
+    );
+    tb.append(row1, row2);
+    return tb;
+  }
+  showToolbar(on) {
+    this.toolbar.classList.toggle('hidden', !on);
+    this.mini.classList.toggle('on', !on);
+    this.el.classList.toggle('tb-hidden', !on);
+    localStorage.setItem('nd.tbHidden', on ? '0' : '1');
+  }
+  syncToolbar() {
+    const T = tool();
+    this.toolbar.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === T.mode));
+    clear(this.swatches);
+    const keys = ['ink', 'blue', 'red', 'green', 'orange'];
+    const isHl = T.mode === 'hl';
+    for (const k of keys) {
+      const col = k === 'ink' ? pal().ink : PEN[k];
+      const b = h('button.sw', { 'aria-label': k, title: k === 'ink' ? (isHl ? 'Yellow' : 'Ink') : k[0].toUpperCase() + k.slice(1), onclick: () => this.pickColor(k) });
+      b.style.background = isHl ? { ink: '#FFE45C', blue: '#9FD3FF', red: '#FFB0B0', green: '#AEF0B8', orange: '#FFD08A' }[k] : col;
+      if (T.color === k) b.classList.add('on');
+      this.swatches.appendChild(b);
+    }
+    for (const c of (T.custom || [])) {
+      const b = h('button.sw', { title: c, onclick: () => this.pickColor(c) }); b.style.background = c;
+      if (T.color === c) b.classList.add('on');
+      this.swatches.appendChild(b);
+    }
+    const pick = h('input.sw-pick', { type: 'color', value: '#7c3aed', title: 'Custom colour', onchange: e => addCustomColor(e.target.value) });
+    this.swatches.appendChild(h('label.sw.sw-add', { title: 'Custom colour' }, icon('plus', 14), pick));
+    const wl = { 0.7: 'Fine', 1: 'Normal', 1.5: 'Bold', 2.2: 'Marker' }[T.width || 1] || 'Normal';
+    clear(this.widthBtn); this.widthBtn.append(h('span.wdot', { style: { width: (3 + (T.width || 1) * 3) + 'px', height: (3 + (T.width || 1) * 3) + 'px' } }), wl);
+    this.fingerChk.checked = !!T.finger;
+    this.el.classList.toggle('finger', !!T.finger);
+    for (const pv of this.views.values()) {
+      pv.ov.style.touchAction = T.finger ? 'none' : 'pan-y';
+      pv.ov.dataset.mode = T.mode;
+      if (pv.sel && T.mode !== 'lasso' && !pv.dragging) { /* keep selection visible until next action */ }
+    }
+    this.pasteBtn.style.display = this.app.clipboard ? '' : 'none';
+    this.syncUndo(); this.syncZoom();
+  }
+  pickColor(k) {
+    const T = tool();
+    // recolour an active lasso selection instead of changing the pen, if there is one
+    const pv = [...this.views.values()].find(v => v.sel);
+    if (pv && T.mode === 'lasso') { pv.recolorSel(k); return; }
+    setColor(k);
+  }
+  widthMenu(anchor) {
+    const cur = tool().width || 1;
+    menu(anchor, [[0.7, 'Fine'], [1, 'Normal (spec 2.2 px)'], [1.5, 'Bold'], [2.2, 'Marker']].map(([v, l]) => ({ label: l, checked: cur === v, onClick: () => setWidth(v) })));
+  }
+  syncUndo() { if (this.undoBtn) { this.undoBtn.disabled = !this.undoStack.length; this.redoBtn.disabled = !this.redoStack.length; } }
+  syncZoom() { if (this.zl) this.zl.textContent = Math.round(((this.active && this.active.v.s) || 1) * 100) + '%'; }
+  syncStatus() {
+    if (!this.statusEl) return;
+    const s = sync.state;
+    const map = {
+      off: ['Your work · saved on this device only', 'local'], synced: ['Your work · synced', 'ok'], syncing: ['Your work · syncing…', 'busy'],
+      offline: [`Your work · offline${s.pending ? ` (${s.pending} waiting)` : ''} · saved on this device`, 'warn'],
+      error: ['Your work · sync error, retrying', 'err'], auth: ['Your work · sign in to sync', 'warn'],
+    }[s.status] || ['Your work', ''];
+    this.statusEl.textContent = map[0]; this.statusEl.dataset.kind = map[1];
+  }
+  clearTap() {
+    const b = this.clearBtn;
+    if (b.dataset.arm !== '1') { b.dataset.arm = '1'; b.textContent = 'Tap again'; b.classList.add('armed'); this.clearT = setTimeout(() => { b.dataset.arm = '0'; b.textContent = 'Clear'; b.classList.remove('armed'); }, 2500); return; }
+    clearTimeout(this.clearT); b.dataset.arm = '0'; b.textContent = 'Clear'; b.classList.remove('armed');
+    const pv = this.active || this.currentPage(); if (!pv) return;
+    const ch = [];
+    for (const S of pv.list) if (!S.del) ch.push({ _id: S.id, before: { del: false }, after: { del: true } });
+    for (const it of pv.itemList) if (!it.del) ch.push({ _id: it._id, before: { del: false }, after: { del: true } });
+    pv.clearSel();
+    this.commit('Clear page', ch, pv, true);
+    pv.resetZoom();
+  }
+
+  // ---------------- selection menu ----------------
+  showSelMenu(pv) {
+    if (!pv.sel) { this.hideSelMenu(pv); return; }
+    this.selPv = pv;
+    const m = this.selMenu; clear(m);
+    const b = (ic, label, fn, cls = '') => h('button.selm-b' + cls, { title: label, onclick: e => { e.stopPropagation(); fn(); } }, icon(ic, 18), h('span', label));
+    m.append(...[
+      b('copy', 'Copy', () => { this.app.clipboard = pv.copySel(); toast('Copied'); this.syncToolbar(); }),
+      b('cut', 'Cut', () => { this.app.clipboard = pv.copySel(); pv.deleteSel(); toast('Cut'); this.syncToolbar(); }),
+      b('dup', 'Duplicate', () => { const c = pv.copySel(); const bx = pv.selBox(); pv.clearSel(); pv.paste(c, bx[0] + 0.03, bx[1] + 0.03); }),
+      h('span.selm-sep'),
+      ...['ink', 'blue', 'red', 'green', 'orange'].map(k => { const s = h('button.sw.small', { title: 'Recolour', onclick: e => { e.stopPropagation(); pv.recolorSel(k); } }); s.style.background = k === 'ink' ? pal().ink : PEN[k]; return s; }),
+      h('span.selm-sep'),
+      pv.page.slide ? b('anchor', pv.sel && [...pv.sel.ids].every(id => (pv.strokes.get(id) || {}).rg === 'pad') ? 'Pin to slide' : 'Pin to notes', () => {
+        const toPad = !(pv.sel && [...pv.sel.ids].every(id => (pv.strokes.get(id) || {}).rg === 'pad'));
+        const n = pv.anchorSel(toPad ? 'pad' : 'slide'); toast(n ? (toPad ? 'Now moves with the notes pad' : 'Now stays on the slide') : 'Already anchored there'); this.showSelMenu(pv);
+      }) : null,
+      b('trash', 'Delete', () => pv.deleteSel(), '.danger'),
+    ].filter(Boolean));
+    m.classList.add('on');
+    this.positionSelMenu(pv);
+  }
+  hideSelMenu(pv, temp) { if (!pv || this.selPv === pv) { this.selMenu.classList.remove('on'); if (!temp) this.selPv = null; } }
+  positionSelMenu(pv) {
+    if (this.selPv !== pv || !pv.sel || !this.selMenu.classList.contains('on')) return;
+    const b = pv.selBox(); const [x0, y0] = pv.toScreen(b[0], b[1]); const [x1, y1] = pv.toScreen(b[2], b[3]);
+    const m = this.selMenu, mw = m.offsetWidth, mh = m.offsetHeight;
+    let x = (x0 + x1) / 2 - mw / 2, y = y0 - mh - 18;
+    if (y < 60) y = y1 + 20;
+    x = Math.max(8, Math.min(innerWidth - mw - 8, x)); y = Math.max(56, Math.min(innerHeight - mh - 130, y));
+    m.style.left = x + 'px'; m.style.top = y + 'px';
+  }
+  pasteHere() {
+    const clip = this.app.clipboard; if (!clip) return;
+    const pv = this.active || this.currentPage(); if (!pv) return;
+    const vy = pv.v.oy + Math.max(0, (this.scroller.scrollTop - pv.el.offsetTop) / pv.W) + 0.1;
+    const x = Math.max(0.02, Math.min(0.98 - clip.w, 0.5 - clip.w / 2));
+    pv.paste(clip, x, Math.min(pv.hN - clip.h - 0.02, vy));
+  }
+
+  // ---------------- images ----------------
+  async insertImage(file) {
+    const files = file ? [file] : await pickFiles({ accept: 'image/*', multiple: false });
+    if (!files.length) return;
+    const pv = this.active || this.currentPage(); if (!pv) return;
+    const f = files[0];
+    const bmp = await imageFromBlob('tmp:' + rid(), async () => f);
+    const info = await putBlob(f);
+    this.images.set('img:' + info.ch.join(','), bmp);
+    const iw = bmp.width || bmp.naturalWidth, ih = bmp.height || bmp.naturalHeight;
+    const center = [0.5, pv.v.oy + Math.max(0.15, (this.scroller.scrollTop - pv.el.offsetTop + this.scroller.clientHeight / 2) / pv.W)];
+    center[1] = Math.min(center[1], pv.hN - 0.1);
+    await pv.addImage(info, iw, ih, center);
+  }
+  ensureItemImage(it, cb) {
+    if (!it.img) return;
+    const key = 'img:' + it.img.ch.join(',');
+    if (this.images.has(key)) return;
+    this.images.set(key, null);
+    imageFromBlob(key, () => getBlob({ ch: it.img.ch, mime: it.img.mime })).then(b => { this.images.set(key, b); cb && cb(); }).catch(() => this.images.delete(key));
+  }
+  // slide / PDF page / picture backgrounds, re-rendered sharper when zoomed in
+  ensureDocImage(src, wantPx, cb) {
+    const key = src.f + '#' + src.p;
+    const have = this.images.get(key);
+    const haveW = have ? (have.width || 0) : 0;
+    if (src.p === 0) {
+      if (have || this.imgWant.has(key)) return;
+      this.imgWant.set(key, 1);
+      const f = idx.files.get(src.f); if (!f) return;
+      imageFromBlob(key, () => getBlob(f.cur)).then(b => { this.images.set(key, b); cb(); }).catch(e => console.warn(e));
+      return;
+    }
+    if (haveW >= wantPx * 0.9) return;
+    if (!have) { const any = anyRendered(src.f, src.p); if (any) this.images.set(key, any); }
+    const want = Math.min(4096, Math.ceil(wantPx / 256) * 256);
+    if ((this.imgWant.get(key) || 0) >= want) return;
+    this.imgWant.set(key, want);
+    renderPdfPage(src.f, src.p, want).then(c => {
+      const cur = this.images.get(key);
+      if (!cur || (cur.width || 0) < c.width) { this.images.set(key, c); cb(); }
+    }).catch(e => { console.warn('render', e); this.imgWant.delete(key); });
+  }
+
+  // ---------------- page changes: thumbnails, snapshots, modified time ----------------
+  pageChanged(pv) {
+    this.dirty.add(pv.id);
+    this.thumbs.delete(pv.id);
+    this.renderStripSoon();
+    if (this.panelOpen) this.renderPanelSoon();
+    clearTimeout(this.snapT); this.snapT = setTimeout(() => this.flushSnapshots(), 60000);
+    this.touchNb();
+  }
+  touchNb = debounce(() => { patch('nb:' + this.nbId, { mt: Date.now() }).catch(() => {}); }, 4000);
+  flushSnapshots() {
+    for (const pid of this.dirty) { const pv = this.views.get(pid); if (pv && pv.loaded) snapshotPage(pid, pv.snapshotData()).catch(() => {}); }
+    this.dirty.clear();
+  }
+  async thumbFor(pid, width = 180) {
+    if (this.thumbs.has(pid)) return this.thumbs.get(pid);
+    const p = idx.pages.get(pid); if (!p) return null;
+    const pv = this.views.get(pid);
+    let strokes, items;
+    if (pv && pv.loaded) { strokes = pv.list.map(S => S.doc); items = pv.itemList; }
+    else { const ink = await loadInk(pid); strokes = ink.strokes; items = ink.items; }
+    const imgs = new Map(this.images);
+    for (const r of regionsOf(p)) {
+      const src = r.kind === 'slide' ? p.slide : r.kind === 'doc' ? p.doc : null;
+      if (!src) continue;
+      const key = src.f + '#' + src.p;
+      try {
+        if (src.p === 0) { const f = idx.files.get(src.f); if (f) imgs.set(key, await imageFromBlob(key, () => getBlob(f.cur))); }
+        else if (!imgs.get(key)) imgs.set(key, await renderPdfPage(src.f, src.p, Math.max(256, width * 2 * r.w)));
+      } catch (e) { /* not on this device yet */ }
+    }
+    for (const it of items) if (it.kind === 'image' && it.img) {
+      const key = 'img:' + it.img.ch.join(',');
+      if (!imgs.get(key)) try { imgs.set(key, await imageFromBlob(key, () => getBlob({ ch: it.img.ch, mime: it.img.mime }))); } catch (e) { /* ignore */ }
+    }
+    const c = document.createElement('canvas');
+    renderPageTo(c, p, strokes, items, width * Math.min(2, window.devicePixelRatio || 1), imgs);
+    const url = c.toDataURL('image/jpeg', 0.82);
+    c.width = 0;
+    this.thumbs.set(pid, url);
+    return url;
+  }
+  async saveCover() {
+    const first = this.order[0]; if (!first) return;
+    try { const url = await this.thumbFor(first, 220); if (url) await store.localPut('thumb:' + this.nbId, { url, t: Date.now() }); } catch (e) { /* ignore */ }
+  }
+
+  // ---------------- slide strip ----------------
+  renderStripSoon = debounce(() => this.renderStrip(), 400);
+  async renderStrip() {
+    if (this.nb.kind !== 'slides') return;
+    const s = this.strip, key = this.order.join(',') + '|' + this.order.map(pid => (idx.pages.get(pid) || {}).bm ? 1 : 0).join('');
+    if (this.stripKey === key && this.stripImgs) {
+      // same slides: only refresh thumbnails whose page changed
+      for (const pid of this.order) if (!this.thumbs.has(pid)) { const img = this.stripImgs.get(pid); this.thumbFor(pid, 120).then(u => { if (u && img) img.src = u; }); }
+      return;
+    }
+    this.stripKey = key; this.stripImgs = new Map();
+    const keep = s.scrollLeft;
+    clear(s);
+    for (const pid of this.order) {
+      const p = idx.pages.get(pid); if (!p) continue;
+      const img = h('img', { alt: '' });
+      this.stripImgs.set(pid, img);
+      const t = h('button.strip-t' + (pid === this.curPid ? '.on' : ''), { 'data-id': pid, title: 'Slide ' + (p.slide ? p.slide.p : ''), onclick: () => this.scrollToPage(pid) },
+        img, h('span', String(p.slide ? p.slide.p : '')), p.bm ? h('i.strip-bm') : null);
+      s.appendChild(t);
+      this.thumbFor(pid, 120).then(u => { if (u) img.src = u; });
+    }
+    s.scrollLeft = keep;
+  }
+  highlightStrip() {
+    if (this.nb.kind !== 'slides') return;
+    for (const b of this.strip.children) b.classList.toggle('on', b.dataset.id === this.curPid);
+    const on = this.strip.querySelector('.on'); if (on) { const r = on.offsetLeft - this.strip.clientWidth / 2 + on.clientWidth / 2; this.strip.scrollTo({ left: r, behavior: 'smooth' }); }
+  }
+
+  // ---------------- pages panel (thumbnails, reorder) ----------------
+  togglePanel(on) {
+    this.panelOpen = on == null ? !this.panelOpen : on;
+    this.el.classList.toggle('panel-open', this.panelOpen);
+    if (this.panelOpen) this.renderPanel();
+    setTimeout(() => this.onResize(), 260);
+  }
+  renderPanelSoon = debounce(() => this.renderPanel(), 500);
+  renderPanel() {
+    const list = this.panel.querySelector('.ed-panel-list'); clear(list);
+    this.order.forEach((pid, i) => {
+      const p = idx.pages.get(pid); if (!p) return;
+      const img = h('img', { alt: '' });
+      const card = h('div.pthumb' + (pid === this.curPid ? '.on' : ''), { 'data-id': pid },
+        h('div.pthumb-img', img, p.bm ? h('i.strip-bm') : null),
+        h('div.pthumb-l', h('span', p.slide ? `Slide ${p.slide.p}` : `${i + 1}`), h('button.pg-hbtn', { onclick: e => { e.stopPropagation(); this.pageMenu(this.views.get(pid), e.currentTarget); } }, icon('more', 16))));
+      card.addEventListener('click', () => this.scrollToPage(pid));
+      this.dragReorder(card, pid);
+      list.appendChild(card);
+      this.thumbFor(pid, 150).then(u => { if (u) img.src = u; });
+    });
+  }
+  dragReorder(card, pid) {
+    let st = null;
+    card.addEventListener('pointerdown', e => {
+      if (e.target.closest('button')) return;
+      st = { y: e.clientY, x: e.clientX, t: setTimeout(() => { st && (st.go = true); card.classList.add('dragging'); }, e.pointerType === 'mouse' ? 120 : 380) };
+    });
+    card.addEventListener('pointermove', e => {
+      if (!st) return;
+      if (!st.go) { if (Math.hypot(e.clientX - st.x, e.clientY - st.y) > 8) { clearTimeout(st.t); st = null; } return; }
+      e.preventDefault(); try { card.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ }
+      card.style.transform = `translateY(${e.clientY - st.y}px)`;
+      st.dy = e.clientY - st.y;
+    });
+    const end = async e => {
+      if (!st) return; clearTimeout(st.t);
+      const s = st; st = null;
+      card.classList.remove('dragging'); card.style.transform = '';
+      if (!s.go || !s.dy) return;
+      // find drop position
+      const cards = [...card.parentNode.children]; const r = card.getBoundingClientRect();
+      const y = r.top + r.height / 2 + s.dy;
+      let target = cards.findIndex(c => c !== card && c.getBoundingClientRect().top + c.clientHeight / 2 > y);
+      if (target === -1) target = cards.length;
+      const ids = this.order.filter(x => x !== pid);
+      const before = cards[target] && cards[target] !== card ? cards[target].dataset.id : null;
+      const at = before ? ids.indexOf(before) : ids.length;
+      const prev = at > 0 ? idx.pages.get(ids[at - 1]).order : '';
+      const next = at < ids.length ? idx.pages.get(ids[at]).order : '';
+      const { orderBetween } = await import('./util.js');
+      const nord = orderBetween(prev, next);
+      const pv = this.views.get(pid);
+      await this.commitPage(pv, { order: pv.page.order }, { order: nord }, 'Move page');
+      this.renderPages();
+    };
+    card.addEventListener('pointerup', end); card.addEventListener('pointercancel', end);
+  }
+
+  // ---------------- page menu ----------------
+  pageMenu(pv, anchor) {
+    if (!pv) return;
+    const p = pv.page, slide = !!p.slide, kind = this.nb.kind;
+    const items = [];
+    if (kind === 'notes') {
+      items.push({ label: 'Insert page after', icon: 'plus', onClick: () => this.addNotesPage(pv.id) });
+      items.push({ label: 'Duplicate page', icon: 'dup', onClick: () => this.duplicate(pv) });
+    }
+    if (!p.doc) {
+      items.push({ label: slide ? 'Notes paper' : 'Template', icon: 'template', sub: TEMPLATES.map(([k, l]) => ({ label: l, checked: (p.tpl || 'ruled') === k, onClick: () => this.setPageFields(pv, { tpl: k }, 'Template') })) });
+    }
+    if (kind === 'notes') items.push({ label: 'Page size', icon: 'resize', sub: SIZES.map(([k, l]) => ({ label: l, checked: (p.size || 'stretch') === k, onClick: () => this.setPageFields(pv, { size: k }, 'Page size') })) });
+    if (slide) items.push({ label: p.layout === 'beside' ? 'Notes below the slide' : 'Notes beside the slide', icon: p.layout === 'beside' ? 'layoutBelow' : 'layoutBeside', onClick: () => this.toggleLayout(pv) });
+    items.push({ label: 'Page history', icon: 'history', onClick: () => this.pageHistory(pv) });
+    items.push({ label: 'Export this page', icon: 'export', onClick: () => this.exportPdf([pv.id]) });
+    items.push({ sep: true });
+    items.push({ label: 'Clear ink on this page', icon: 'serase', onClick: async () => { if (await confirmDlg('Clear this page?', 'Removes all ink, text and images from this page. You can undo it.', { ok: 'Clear', danger: true })) { this.active = pv; this.clearBtn.dataset.arm = '1'; this.clearTap(); } } });
+    if (kind !== 'ann') items.push({ label: slide ? 'Delete slide + notes' : 'Delete page', icon: 'trash', danger: true, onClick: () => this.deletePage(pv) });
+    menu(anchor, items, { align: 'right' });
+  }
+  async duplicate(pv) {
+    const nid = await duplicatePage(pv.id);
+    this.pushHistory({ label: 'Duplicate page', changes: [{ _id: 'pg:' + nid, before: { del: true }, after: { del: false } }] });
+    this.renderPages(); setTimeout(() => this.scrollToPage(nid), 60);
+  }
+  async deletePage(pv, { animate = true } = {}) {
+    const label = pv.page.slide ? `Slide ${pv.page.slide.p} deleted` : 'Page deleted';
+    if (animate) { pv.el.classList.add('removing'); await new Promise(r => setTimeout(r, 220)); }
+    pv.page = Object.assign({}, pv.page, { del: true });
+    this.pushHistory({ label: pv.page.slide ? 'Delete slide' : 'Delete page', changes: [{ _id: 'pg:' + pv.id, before: { del: false }, after: { del: true } }], pid: pv.id });
+    await patch('pg:' + pv.id, { del: true });
+    this.renderPages();
+    snack(label, { action: 'Undo', onAction: () => this.undo() });
+  }
+  swipeEnabled(pv) { return this.nb.kind === 'slides' && !!pv.page.slide; }
+  async swipeDelete(pv, dir) {
+    const el = pv.el;
+    el.classList.add('swipe-out'); el.style.transform = `translateX(${dir * 110}%) rotate(${dir * 6}deg)`; el.style.opacity = '0';
+    await new Promise(r => setTimeout(r, 230));
+    el.style.height = el.offsetHeight + 'px';
+    el.classList.add('collapse');
+    requestAnimationFrame(() => { el.style.height = '0px'; el.style.marginTop = '0px'; el.style.marginBottom = '0px'; });
+    await new Promise(r => setTimeout(r, 260));
+    el.classList.remove('swipe-out', 'collapse', 'swiping'); el.style.cssText = '';
+    await this.deletePage(pv, { animate: false });
+  }
+  async toggleLayout(pv) {
+    const p = pv.page, next = p.layout === 'beside' ? 'below' : 'beside';
+    // the pad moves to its default place in the new layout; strokes anchored to it move with it
+    await this.commitPage(pv, { layout: p.layout || 'below', padY: p.padY == null ? null : p.padY, padH: p.padH == null ? null : p.padH }, { layout: next, padY: null, padH: p.padH || null }, next === 'beside' ? 'Notes beside' : 'Notes below');
+    pv.size(); pv.redraw();
+  }
+  async pageHistory(pv) {
+    const snaps = await listSnapshots(pv.id);
+    const list = h('div.hist');
+    const d = dialog({ title: 'Page history', body: [h('p.dlg-text', snaps.length ? 'Snapshots are saved automatically about a minute after you stop writing. Restoring is undoable.' : 'No snapshots yet. They are saved automatically about a minute after you stop writing on a page.'), list], wide: true });
+    for (const sn of snaps) {
+      const img = h('img');
+      const row = h('div.hist-r', img, h('div.hist-m', h('b', fmtWhen(sn.t)), h('small', `${sn.live.length} item${sn.live.length === 1 ? '' : 's'}`)),
+        h('button.btn', { onclick: async () => { await this.restoreSnapshot(pv, sn); d.close(); } }, 'Restore'));
+      list.appendChild(row);
+      // preview
+      (async () => {
+        const ink = await loadInk(pv.id);
+        const live = new Map(sn.live.map(x => [x[0], x]));
+        const strokes = ink.strokes.filter(s => live.has(s._id)).map(s => { const l = live.get(s._id); return Object.assign({}, s, { del: false, m: l[1] || undefined, c: l[2] || s.c, rg: l[3] || s.rg }); });
+        const items = ink.items.filter(s => live.has(s._id)).map(s => Object.assign({}, s, live.get(s._id)[4] || {}, { del: false }));
+        const c = document.createElement('canvas');
+        renderPageTo(c, pv.page, strokes, items, 220, this.images);
+        img.src = c.toDataURL('image/jpeg', 0.8);
+      })();
+    }
+  }
+  async restoreSnapshot(pv, sn) {
+    const live = new Map(sn.live.map(x => [x[0], x]));
+    const changes = [];
+    for (const S of pv.list) {
+      const l = live.get(S.id);
+      if (l) {
+        const after = { del: false, m: l[1] || null, c: l[2] || (S.doc.c || null), rg: l[3] || S.rg };
+        const before = { del: !!S.doc.del, m: S.doc.m || null, c: S.doc.c || null, rg: S.rg };
+        if (JSON.stringify(after) !== JSON.stringify(before)) changes.push({ _id: S.id, before, after });
+      } else if (!S.del) changes.push({ _id: S.id, before: { del: false }, after: { del: true } });
+    }
+    for (const it of pv.itemList) {
+      const l = live.get(it._id);
+      if (l) { const after = Object.assign({ del: false }, l[4] || {}); const before = { del: !!it.del }; for (const k in after) before[k] = it[k] == null ? null : it[k]; changes.push({ _id: it._id, before, after }); }
+      else if (!it.del) changes.push({ _id: it._id, before: { del: false }, after: { del: true } });
+    }
+    await this.commit('Restore page', changes, pv, true);
+    toast('Page restored');
+  }
+
+  // ---------------- notebook-level ----------------
+  async rename() {
+    const n = await promptText('Rename notebook', { value: this.nb.name, select: false });
+    if (n) await patch('nb:' + this.nbId, { name: n });
+  }
+  moreMenu(anchor) {
+    const kind = this.nb.kind;
+    const items = [
+      { label: 'Rename', icon: 'text', onClick: () => this.rename() },
+      { label: 'Export as PDF', icon: 'export', onClick: () => this.exportPdf() },
+    ];
+    if (kind === 'slides') {
+      items.push({ label: 'All slides: notes below', icon: 'layoutBelow', onClick: () => this.layoutAll('below') });
+      items.push({ label: 'All slides: notes beside', icon: 'layoutBeside', onClick: () => this.layoutAll('beside') });
+      items.push({ label: 'Bookmarked slides only', icon: 'bookmark', onClick: () => this.jumpBookmarks() });
+    }
+    if (kind === 'ann') {
+      items.push({ label: 'Save annotated copy to the drive', icon: 'export', onClick: async () => { const { saveFlattenedCopy } = await import('./importer.js'); saveFlattenedCopy(this.nb.src).catch(e => snack(e.message, { kind: 'err' })); } });
+      items.push({ label: 'Show the original file', icon: 'file', onClick: () => { this.app.go('#/file/' + this.nb.src); } });
+    }
+    if (kind === 'notes') items.push({ label: 'Default template', icon: 'template', sub: TEMPLATES.map(([k, l]) => ({ label: l, checked: (this.nb.tpl || 'ruled') === k, onClick: () => patch('nb:' + this.nbId, { tpl: k }) })) });
+    items.push({ sep: true });
+    items.push({ label: 'Keyboard shortcuts', icon: 'keyboard', onClick: () => this.app.shortcutsHelp() });
+    menu(anchor, items, { align: 'right' });
+  }
+  async layoutAll(layout) {
+    const changes = [];
+    for (const pid of this.order) { const p = idx.pages.get(pid); if (p && p.slide && (p.layout || 'below') !== layout) changes.push({ _id: 'pg:' + pid, before: { layout: p.layout || 'below', padY: p.padY == null ? null : p.padY }, after: { layout, padY: null } }); }
+    if (!changes.length) return;
+    this.pushHistory({ label: 'Layout', changes });
+    await patchMany(Object.fromEntries(changes.map(c => [c._id, c.after])));
+    toast(layout === 'beside' ? 'Notes beside every slide' : 'Notes below every slide');
+  }
+  jumpBookmarks() {
+    const bm = this.order.filter(pid => (idx.pages.get(pid) || {}).bm);
+    if (!bm.length) { toast('No bookmarked slides yet'); return; }
+    const cur = this.order.indexOf(this.curPid);
+    const next = bm.find(pid => this.order.indexOf(pid) > cur) || bm[0];
+    this.scrollToPage(next);
+  }
+  async exportPdf(onlyIds = null) {
+    const { exportNotebook } = await import('./export.js');
+    const ids = onlyIds || this.order;
+    const pr = progress('Making PDF…');
+    try {
+      const blob = await exportNotebook(this.nbId, ids, (f, t) => pr.set(f, t), this.images);
+      pr.done();
+      downloadBlob(blob, baseName(this.nb.name) + (onlyIds && onlyIds.length === 1 ? ' (page)' : '') + '.pdf');
+      snack('PDF exported. Ink is saved as vectors.', { ms: 4000 });
+    } catch (e) { pr.done(); console.error(e); snack('Export failed: ' + (e.message || e), { kind: 'err' }); }
+  }
+
+  // ---------------- keyboard ----------------
+  key(e) {
+    if (e.target.closest && e.target.closest('input, textarea, [contenteditable]')) return;
+    const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+    if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? this.redo() : this.undo(); return; }
+    if (mod && k === 'y') { e.preventDefault(); this.redo(); return; }
+    const pv = [...this.views.values()].find(v => v.sel);
+    if (pv) {
+      if (k === 'delete' || k === 'backspace') { e.preventDefault(); pv.deleteSel(); return; }
+      if (mod && k === 'c') { e.preventDefault(); this.app.clipboard = pv.copySel(); toast('Copied'); this.syncToolbar(); return; }
+      if (mod && k === 'x') { e.preventDefault(); this.app.clipboard = pv.copySel(); pv.deleteSel(); this.syncToolbar(); return; }
+      if (mod && k === 'd') { e.preventDefault(); const c = pv.copySel(), b = pv.selBox(); pv.clearSel(); pv.paste(c, b[0] + 0.03, b[1] + 0.03); return; }
+      if (k === 'escape') { pv.clearSel(); return; }
+    }
+    if (mod && k === 'v') { e.preventDefault(); this.pasteHere(); return; }
+    if (mod) return;
+    const map = { p: 'pen', h: 'hl', e: 'eraser', s: 'serase', l: 'lasso', t: 'text', k: 'laser' };
+    if (map[k]) { setMode(map[k]); toast(MODE_LABEL[map[k]]); return; }
+    if (k === '=' || k === '+') { this.active && this.active.zoomCenter(this.active.v.s * 1.25); return; }
+    if (k === '-') { this.active && this.active.zoomCenter(this.active.v.s / 1.25); return; }
+    if (k === '0') { this.active && this.active.resetZoom(); return; }
+    if (k === 'pagedown' || k === 'arrowright' || k === 'j') { const i = this.order.indexOf(this.curPid); if (this.order[i + 1]) { e.preventDefault(); this.scrollToPage(this.order[i + 1]); } return; }
+    if (k === 'pageup' || k === 'arrowleft' || k === 'k') { const i = this.order.indexOf(this.curPid); if (i > 0) { e.preventDefault(); this.scrollToPage(this.order[i - 1]); } return; }
+    if (k === 'b' && this.curPid) { const pv2 = this.views.get(this.curPid); if (pv2) this.commitPage(pv2, { bm: !!pv2.page.bm }, { bm: !pv2.page.bm }, 'Bookmark'); return; }
+  }
+
+  toast(t) { toast(t); }
+}

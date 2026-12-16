@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Margin — self tests</title>
+<style>
+  body { font: 14px/1.5 system-ui, sans-serif; margin: 24px; background: #f5f6f9; color: #1a2030; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  #sum { font-weight: 700; margin: 8px 0 16px; }
+  .t { padding: 6px 10px; border-radius: 8px; margin: 4px 0; background: #fff; display: flex; gap: 10px; }
+  .t.ok b { color: #15803d; } .t.bad b { color: #c2362f; } .t small { color: #5b6377; margin-left: auto; }
+  pre { white-space: pre-wrap; margin: 0; color: #c2362f; }
+</style>
+</head>
+<body>
+<h1>Margin self tests</h1>
+<div>Runs in this browser against throw-away databases. Nothing touches your notes.</div>
+<div id="sum">Running…</div>
+<div id="out"></div>
+<script type="module">
+import { packPts, unpackPts, recognizeShape, inPoly, bboxOf, boxesOverlap } from '../js/geom.js';
+import { orderBetween, orderSeq } from '../js/util.js';
+import { mergeDocs } from '../js/store.js';
+import * as store from '../js/store.js';
+import { regionsOf, buildStroke, rscale } from '../js/render.js';
+import { PouchDB } from '../js/libs.js';
+
+const out = document.getElementById('out'); let pass = 0, fail = 0;
+const results = [];
+async function test(name, fn) {
+  const t0 = performance.now();
+  try { const note = await fn(); pass++; add(name, true, note, performance.now() - t0); }
+  catch (e) { fail++; add(name, false, e && (e.stack || e.message) || String(e), performance.now() - t0); }
+}
+function add(name, ok, note, ms) {
+  results.push({ name, ok, note: ok ? note : String(note).split('\n')[0] });
+  const d = document.createElement('div'); d.className = 't ' + (ok ? 'ok' : 'bad');
+  d.innerHTML = `<b>${ok ? 'PASS' : 'FAIL'}</b><span>${name}${note && ok ? ' — ' + note : ''}</span><small>${ms.toFixed(0)} ms</small>`;
+  if (!ok) { const p = document.createElement('pre'); p.textContent = note; d.appendChild(p); }
+  out.appendChild(d);
+}
+const eq = (a, b, m) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error((m || 'not equal') + ': ' + JSON.stringify(a) + ' vs ' + JSON.stringify(b)); };
+const ok = (c, m) => { if (!c) throw new Error(m || 'assertion failed'); };
+const near = (a, b, e = 1e-4) => Math.abs(a - b) < e;
+
+await test('point codec round-trips (×20000, pressure ×100)', () => {
+  const pts = []; for (let i = 0; i < 300; i++) pts.push([Math.random(), Math.random() * 1.3, Math.round(Math.random() * 100) / 100]);
+  const back = unpackPts(packPts(pts));
+  ok(back.length === pts.length);
+  for (let i = 0; i < pts.length; i++) ok(near(back[i][0], pts[i][0], 1e-4) && near(back[i][1], pts[i][1], 1e-4) && near(back[i][2], pts[i][2], 0.006), 'point ' + i);
+  return packPts(pts).length + ' chars for 300 points';
+});
+await test('page order keys always sort between neighbours', () => {
+  let keys = orderSeq(5);
+  for (let i = 0; i < 400; i++) {
+    const j = Math.floor(Math.random() * (keys.length + 1));
+    const k = orderBetween(keys[j - 1] || '', keys[j] || '');
+    ok((j === 0 || keys[j - 1] < k) && (j === keys.length || k < keys[j]), `bad key ${k} between ${keys[j - 1]} and ${keys[j]}`);
+    keys.splice(j, 0, k);
+  }
+  ok(new Set(keys).size === keys.length, 'duplicate keys');
+  return 'longest key ' + Math.max(...keys.map(k => k.length)) + ' chars after 400 inserts';
+});
+await test('field-level merge keeps both devices\' edits', () => {
+  const a = { _id: 'pg:x', tpl: 'grid', bm: false, hv: { tpl: '0002', bm: '0001' } };
+  const b = { _id: 'pg:x', tpl: 'ruled', bm: true, hv: { tpl: '0001', bm: '0003' } };
+  const m = mergeDocs(a, b);
+  eq([m.tpl, m.bm], ['grid', true]);
+  const m2 = mergeDocs(b, a); eq([m2.tpl, m2.bm], ['grid', true], 'merge is order independent');
+});
+await test('slide ink stays on the slide when the layout changes', () => {
+  const below = { slide: { f: 'f', p: 1, ar: 0.5625 }, layout: 'below' };
+  const beside = Object.assign({}, below, { layout: 'beside' });
+  const doc = { _id: 'st:p:1', k: 'p', w: 0.003, rg: 'slide', d: packPts([[0.5, 0.25, 0.5]]), t: 1 }; // middle of the slide
+  for (const p of [below, beside]) {
+    const R = regionsOf(p), slide = R.find(r => r.id === 'slide');
+    const S = buildStroke(doc, R);
+    ok(near(S.world[0][0], slide.x + slide.w / 2, 1e-4) && near(S.world[0][1], slide.y + slide.h * (0.25 / 0.5625), 1e-4), 'not at the same spot on the slide in ' + p.layout);
+  }
+  const padDoc = Object.assign({}, doc, { rg: 'pad' });
+  const R1 = regionsOf(below), R2 = regionsOf(Object.assign({}, below, { padY: 0.9 }));
+  const y1 = buildStroke(padDoc, R1).world[0][1], y2 = buildStroke(padDoc, R2).world[0][1];
+  ok(near(y2 - y1, 0.9 - R1.find(r => r.id === 'pad').y), 'pad ink did not move with the pad');
+});
+await test('shape recognition: circle, rectangle, line', () => {
+  const circ = []; for (let i = 0; i <= 60; i++) { const a = i / 60 * Math.PI * 2; circ.push([0.5 + 0.1 * Math.cos(a) + (Math.random() - .5) * 0.004, 0.5 + 0.1 * Math.sin(a) + (Math.random() - .5) * 0.004, 0.5]); }
+  const rect = []; const c = [[0.2, 0.2], [0.6, 0.2], [0.6, 0.45], [0.2, 0.45], [0.2, 0.2]];
+  for (let i = 1; i < c.length; i++) for (let k = 0; k < 15; k++) rect.push([c[i - 1][0] + (c[i][0] - c[i - 1][0]) * k / 15, c[i - 1][1] + (c[i][1] - c[i - 1][1]) * k / 15, 0.5]);
+  const line = []; for (let i = 0; i < 30; i++) line.push([0.1 + i * 0.01, 0.3 + i * 0.004 + (Math.random() - .5) * 0.002, 0.5]);
+  const r = [recognizeShape(circ), recognizeShape(rect), recognizeShape(line)].map(x => x && x.kind);
+  ok(/Circle|Ellipse/.test(r[0]), 'circle → ' + r[0]); ok(r[1] === 'Rectangle', 'rect → ' + r[1]); ok(r[2] === 'Line', 'line → ' + r[2]);
+  return r.join(', ');
+});
+await test('lasso selection over 3000 strokes is fast (SPEC §6)', () => {
+  const strokes = [];
+  for (let i = 0; i < 3000; i++) { const x = Math.random(), y = Math.random() * 1.3, pts = []; for (let k = 0; k < 40; k++) pts.push([x + k * 0.002, y + Math.sin(k) * 0.004]); strokes.push({ pts, box: bboxOf(pts) }); }
+  const lasso = []; for (let i = 0; i < 80; i++) { const a = i / 80 * Math.PI * 2; lasso.push([0.5 + 0.2 * Math.cos(a), 0.5 + 0.2 * Math.sin(a)]); }
+  const lb = bboxOf(lasso), t0 = performance.now(); let n = 0;
+  for (const S of strokes) {
+    if (!boxesOverlap(S.box, lb)) continue;
+    let m = 0, inside = 0; for (let k = 0; k < S.pts.length; k += 1) { m++; if (inPoly(S.pts[k][0], S.pts[k][1], lasso)) inside++; }
+    if (inside >= 0.6 * m) n++;
+  }
+  const ms = performance.now() - t0; ok(ms < 60, ms.toFixed(1) + ' ms is too slow');
+  return `${n} selected in ${ms.toFixed(1)} ms`;
+});
+
+await test('SHA-256 fallback (for plain http:// addresses) matches the browser', async () => {
+  const { _sha256Fallback } = await import('../js/util.js');
+  const hex = async b => [...new Uint8Array(await crypto.subtle.digest('SHA-256', b))].map(x => x.toString(16).padStart(2, '0')).join('');
+  for (const n of [0, 3, 55, 56, 63, 64, 65, 1000, 200001]) {
+    const b = new Uint8Array(n); for (let i = 0; i < n; i++) b[i] = (i * 31 + 7) & 255;
+    eq(_sha256Fallback(b), await hex(b), 'length ' + n);
+  }
+  return '9 lengths match';
+});
+
+// ---- two devices, offline, then sync ----
+async function freshDb(name) { const P = await PouchDB(); const d = new P(name); await d.destroy(); return new P(name); }
+await test('two devices writing on the same page offline never lose a stroke', async () => {
+  const P = await PouchDB();
+  const A = await freshDb('t-dev-a'), B = await freshDb('t-dev-b');
+  const mk = (dev, i) => ({ _id: `st:page1:${dev}${i}`, pg: 'page1', rg: 'page', k: 'p', w: 0.003, d: packPts([[0.1 * i, 0.1, 0.5]]), t: i, del: false });
+  await A.bulkDocs([...Array(40)].map((_, i) => mk('a', i)));
+  await B.bulkDocs([...Array(35)].map((_, i) => mk('b', i)));
+  await A.sync(B); // the devices come back online
+  const [ra, rb] = await Promise.all([A.allDocs({ startkey: 'st:page1:', endkey: 'st:page1:￿' }), B.allDocs({ startkey: 'st:page1:', endkey: 'st:page1:￿' })]);
+  eq([ra.rows.length, rb.rows.length], [75, 75]);
+  await A.destroy(); await B.destroy();
+  return '75 / 75 strokes on both devices';
+});
+await test('offline edits to the same page merge field by field after sync', async () => {
+  const B = await freshDb('t-merge-b');
+  await store.openStore('t-merge-a'); const A = store.getDB();
+  await A.destroy(); await store.openStore('t-merge-a');
+  const a = store.getDB();
+  const id = await store.create('page', { nb: 'n', order: 'h', tpl: 'ruled', bm: false, del: false });
+  await a.replicate.to(B);
+  // device B bookmarks the page while device A changes the paper; both offline
+  const docB = await B.get('pg:' + id); docB.bm = true; docB.hv = Object.assign({}, docB.hv, { bm: 'zzzz-later' }); await B.put(docB);
+  await store.patch('pg:' + id, { tpl: 'grid' });
+  await a.sync(B);
+  // the app resolves the conflict on its own database (field-level, newest stamp wins)
+  let doc; for (let i = 0; i < 40; i++) { await new Promise(r => setTimeout(r, 50)); doc = await a.get('pg:' + id, { conflicts: true }); if (!doc._conflicts || !doc._conflicts.length) break; }
+  ok(!doc._conflicts || !doc._conflicts.length, 'conflict was not resolved');
+  eq([doc.tpl, doc.bm], ['grid', true], 'both edits kept');
+  await a.destroy(); await B.destroy();
+  return 'paper = grid (device A), bookmark = on (device B)';
+});
+await test('drive files are stored in content-addressed chunks and read back exactly', async () => {
+  await store.openStore('t-blob'); const db = store.getDB();
+  const bytes = new Uint8Array(5 * 1024 * 1024 + 123); for (let i = 0; i < bytes.length; i += 997) bytes[i] = i % 251;
+  const id = await store.createFile('root', new File([bytes], 'big.bin', { type: 'application/octet-stream' }));
+  const f = store.idx.files.get(id); ok(f.cur.ch.length === 3, 'expected 3 chunks, got ' + f.cur.ch.length);
+  const back = new Uint8Array(await (await store.getBlob(f.cur)).arrayBuffer());
+  ok(back.length === bytes.length && back.every((v, i) => v === bytes[i]), 'content differs');
+  // uploading the same file again stores no new chunks
+  const before = (await db.allDocs({ startkey: 'ch:', endkey: 'ch:￿' })).rows.length;
+  await store.createFile('root', new File([bytes], 'copy.bin'));
+  const after = (await db.allDocs({ startkey: 'ch:', endkey: 'ch:￿' })).rows.length;
+  eq(after, before, 'duplicate chunks stored');
+  await db.destroy();
+  return '5 MB file → 3 chunks, re-upload de-duplicated';
+});
+
+document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`;
+document.getElementById('sum').style.color = fail ? '#c2362f' : '#15803d';
+window.testResults = { pass, fail, results };
+</script>
+</body>
+</html>

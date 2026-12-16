@@ -1,0 +1,16 @@
+{
+  "name": "Margin — notes & drive",
+  "short_name": "Margin",
+  "description": "Handwritten notes, slides and files that sync with your own server.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#F5F6F9",
+  "theme_color": "#0F6E7A",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

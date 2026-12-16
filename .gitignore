@@ -1,0 +1,9 @@
+# secrets and server data — never commit
+server/.env
+server/couchdb/data/
+server/backups/
+# optional downloaded libraries (tools/fetch-vendor.ps1)
+app/vendor/
+.edge-prof/
+__pycache__/
+docs/MY-TOWER.md
