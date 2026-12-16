@@ -1,3 +1,6 @@
 # server files run on Linux (Unraid): keep Unix line endings
 server/** text eol=lf
 *.sh text eol=lf
+*.png binary
+*.jpg binary
+*.ico binary
