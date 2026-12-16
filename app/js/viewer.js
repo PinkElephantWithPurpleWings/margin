@@ -2,11 +2,12 @@
 // PDFs open straight into the writing editor (annotations live in a separate layer).
 import { h, clear, fmtSize, fmtDate, extOf, downloadBlob } from './util.js';
 import { icon } from './icons.js';
-import { idx, idOf, getBlob, fileStreamUrl } from './store.js';
+import { idx, idOf, getBlob, fileStreamUrl, localGet, localPut } from './store.js';
 import { isImage, isPdf } from './importer.js';
 import { pdfOf, renderPdfPage } from './pdfdoc.js';
 import { fileIcon } from './drive.js';
 
+const HTML = ['html', 'htm'];
 const TEXT = ['txt', 'md', 'csv', 'json', 'js', 'ts', 'py', 'html', 'css', 'xml', 'yml', 'yaml', 'ini', 'log', 'sh', 'ps1', 'bat', 'c', 'cpp', 'h', 'java', 'rs', 'go', 'sql', 'toml'];
 
 export class Viewer {
@@ -50,6 +51,7 @@ export class Viewer {
         if (s) { el.onerror = () => local().catch(() => {}); el.src = s; } else await local();
         body.appendChild(el);
       }
+      else if (HTML.includes(e) || m === 'text/html') await this.html(f, body);
       else if (m.startsWith('text/') || TEXT.includes(e)) {
         const txt = await (await getBlob(f.cur)).text();
         body.appendChild(h('pre.v-text', txt.length > 2e6 ? txt.slice(0, 2e6) + '\n\n… (preview cut off)' : txt));
@@ -63,6 +65,42 @@ export class Viewer {
       body.appendChild(h('div.empty', icon('cloudOff', 40), h('b', 'This file is not on this device yet'), h('small', 'It will appear once sync finishes.')));
     }
   }
+  // Web pages (study guides and the like) run for real, inside a locked frame: the page can run its own
+  // scripts, but it can't see Margin, your notes or your sign-in. Anything it saves (checked-off answers,
+  // pad drawings) is kept on this device, per file.
+  async html(f, body) {
+    const src = await (await getBlob(f.cur)).text();
+    const key = 'html:' + idOf(f._id);
+    const saved = await localGet(key);
+    const page = withStorage(src, (saved && saved.data) || {});
+    body.classList.add('v-html');
+    const frame = h('iframe.v-frame', { title: f.name, sandbox: 'allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads', allow: 'fullscreen; clipboard-write' });
+    frame.src = this.url(new Blob([page], { type: 'text/html' }));
+    const code = h('pre.v-text', src.length > 2e6 ? src.slice(0, 2e6) + '\n\n… (cut off)' : src);
+    code.hidden = true;
+    body.append(frame, code);
+    this.onMsg = e => {
+      if (e.source !== frame.contentWindow || !e.data || typeof e.data.marginHtmlState !== 'object') return;
+      const data = e.data.marginHtmlState;
+      try { if (JSON.stringify(data).length < 5e6) localPut(key, { data, t: Date.now() }); } catch (x) { /* ignore */ }
+    };
+    window.addEventListener('message', this.onMsg);
+    const tog = h('button.btn.sm', { onclick: () => { const showCode = code.hidden; code.hidden = !showCode; frame.hidden = showCode; body.classList.toggle('v-html', !showCode); tog.textContent = showCode ? 'Show page' : 'Show code'; } }, 'Show code');
+    this.el.querySelector('.ed-top .grow').after(tog);
+  }
   url(blob) { const u = URL.createObjectURL(blob); this.urls.push(u); return u; }
-  destroy() { for (const u of this.urls) URL.revokeObjectURL(u); this.el.remove(); }
+  destroy() { if (this.onMsg) window.removeEventListener('message', this.onMsg); for (const u of this.urls) URL.revokeObjectURL(u); this.el.remove(); }
+}
+
+// The locked frame has no storage of its own, so pages that save progress would break. This gives the page a
+// stand-in localStorage that starts with what it saved last time and hands changes back to Margin.
+function withStorage(src, data) {
+  const json = JSON.stringify(data).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+  const shim = `<script>(function(){var D=${json},S={},t=0;
+function save(){clearTimeout(t);t=setTimeout(function(){try{parent.postMessage({marginHtmlState:D},'*')}catch(e){}},200)}
+function mk(o,keep){var s={getItem:function(k){k=String(k);return Object.prototype.hasOwnProperty.call(o,k)?o[k]:null},setItem:function(k,v){o[String(k)]=String(v);if(keep)save()},removeItem:function(k){delete o[String(k)];if(keep)save()},clear:function(){for(var k in o)delete o[k];if(keep)save()},key:function(i){return Object.keys(o)[i]||null}};Object.defineProperty(s,'length',{get:function(){return Object.keys(o).length}});return s}
+var ok=true;try{window.localStorage.getItem('x')}catch(e){ok=false}
+if(!ok){try{Object.defineProperty(window,'localStorage',{value:mk(D,true),configurable:true});Object.defineProperty(window,'sessionStorage',{value:mk(S,false),configurable:true})}catch(e){}}})();<\/script>`;
+  const at = [/<head\b[^>]*>/i, /<html\b[^>]*>/i, /<!doctype[^>]*>/i].map(r => r.exec(src)).find(Boolean);
+  return at ? src.slice(0, at.index + at[0].length) + shim + src.slice(at.index + at[0].length) : shim + src;
 }

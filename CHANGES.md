@@ -1,5 +1,9 @@
 # Margin — changes
 
+## 1.2.1
+
+- **Web pages run for real.** HTML files (like the study guides Claude makes) open as working pages instead of code: buttons, hidden solutions, drawing pads and scripts all work. They run in a locked frame, so a page can't see Margin, your notes or your sign-in. Anything a page saves (checked-off answers and so on) is kept on that device. **Show code** at the top switches to the source.
+
 ## 1.2.0
 
 **Server change: run the install command once** (Settings → Updates shows it). Needed for the Claude relay change.

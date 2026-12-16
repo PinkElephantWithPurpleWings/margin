@@ -641,3 +641,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .signin-skip:hover { color: var(--ink); }
 .signin-note { color: var(--faint); font-size: 12px; text-align: center; margin-top: 4px; }
 .fab-new[hidden] { display: none !important; }
+/* web pages (study guides) run full-bleed in a locked frame */
+.v-body.v-html { padding: 0; display: block; overflow: hidden; }
+.v-frame { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
+.v-frame[hidden], .v-text[hidden] { display: none; }
