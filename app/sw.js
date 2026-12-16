@@ -6,7 +6,7 @@ const VERSION = 'margin-v10';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/main.js', 'js/util.js', 'js/icons.js', 'js/theme.js', 'js/tools.js', 'js/geom.js', 'js/libs.js', 'js/store.js',
-  'js/render.js', 'js/pdfdoc.js', 'js/pagecanvas.js', 'js/editor.js', 'js/ui.js', 'js/drive.js', 'js/viewer.js',
+  'js/render.js', 'js/pdfdoc.js', 'js/pagecanvas.js', 'js/editor.js', 'js/ui.js', 'js/drive.js', 'js/viewer.js', 'js/pagestate.js',
   'js/settings.js', 'js/sync.js', 'js/importer.js', 'js/export.js', 'js/demo.js', 'js/updates.js', 'js/signin.js', 'js/relay.js', 'js/goodnotes.js', 'version.json',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];
