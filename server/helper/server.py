@@ -33,7 +33,7 @@ convert_lock = threading.Semaphore(2)  # LibreOffice is heavy; at most two at on
 # ---------- updates ----------
 REPO = os.environ.get("MARGIN_REPO", "PinkElephantWithPurpleWings/margin")
 SITE = os.environ.get("MARGIN_SITE", "/site")      # the app folder, shared with the web container
-SERVER_VERSION = 1                                  # bump when docker-compose / nginx / helper change
+SERVER_VERSION = 2                                  # bump when docker-compose / nginx / helper change
 KEEP = {"vendor"}                                   # optional local library copies survive updates
 _latest = {"t": 0, "data": None}
 update_lock = threading.Lock()

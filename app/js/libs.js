@@ -15,7 +15,9 @@ function base() { return new URL('.', document.baseURI).href; }
 // tools\fetch-vendor.ps1 writes vendor/ok.txt; one check tells us whether local copies exist
 let vendorP = null;
 function haveVendor() {
-  if (!vendorP) vendorP = fetch('vendor/ok.txt', { method: 'HEAD', cache: 'no-store' }).then(r => r.ok).catch(() => false);
+  if (!vendorP) vendorP = fetch('vendor/ok.txt', { method: 'HEAD', cache: 'no-store' })
+    // a server that answers missing files with the app page (text/html) must not count as "copies exist"
+    .then(r => r.ok && !/text\/html/i.test(r.headers.get('content-type') || '')).catch(() => false);
   return vendorP;
 }
 async function pick(lib) {

@@ -70,9 +70,11 @@ mkdir -p "$DIR/helper" "$DIR/couchdb/local.d" "$DIR/couchdb/data" "$DIR/backups"
 cp -f "$src/server/helper/"* "$DIR/helper/"
 cp -f "$src/server/couchdb/local.d/margin.ini" "$DIR/couchdb/local.d/"
 # the app (keeps optional vendor/ copies if you made them)
-if [ -d "$DIR/app/vendor" ]; then mv "$DIR/app/vendor" "$tmp/vendor"; fi
-rm -rf "$DIR/app"; cp -a "$src/app" "$DIR/app"
-if [ -d "$tmp/vendor" ]; then mv "$tmp/vendor" "$DIR/app/vendor"; fi
+# Update the folder in place: the web container keeps the folder it started with, so deleting and
+# recreating it would leave the old files being served.
+mkdir -p "$DIR/app"
+find "$DIR/app" -mindepth 1 -maxdepth 1 ! -name vendor -exec rm -rf {} +
+cp -a "$src/app/." "$DIR/app/"
 sed -i "s/- \"8095:80\"/- \"$PORT:80\"/" "$DIR/docker-compose.yml"
 # the helper runs as Unraid's nobody:users (99:100): it writes backups and installs app updates
 chown -R 99:100 "$DIR/app" "$DIR/backups"
@@ -104,6 +106,7 @@ ADMIN="$COUCHDB_ADMIN_USER:$COUCHDB_ADMIN_PASSWORD"
 # ---------- 4. start ----------
 say "Starting Margin… (the first time this downloads LibreOffice for PowerPoint import, ~5–15 min)"
 ( cd "$DIR" && docker compose up -d --build ) || die "Docker Compose could not start the stack. See the messages above."
+docker restart margin-web >/dev/null 2>&1 || true   # picks up a changed nginx.conf on re-runs
 
 say "Waiting for the database…"
 for i in $(seq 1 90); do

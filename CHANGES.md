@@ -1,5 +1,11 @@
 # Margin — changes
 
+## 1.0.1 (2026-12-16)
+
+- Fix: on the server, the app could get stuck on "Could not load the app files". The web server answered missing files with the app page, so the app wrongly thought local library copies existed. Missing files are now a plain "not found", and the app double-checks too.
+- Installer: running it again now really serves the new files (the folder is updated in place and the web container restarted).
+- Server change: run the install command once to get this version.
+
 ## 1.0.0 (2026-12-16)
 
 - **In-app updates.** Margin checks GitHub releases through the helper on your server. "Update now" installs the new app files on the server, and every device gets them the next time it opens. Updates that change the server containers show the one install command instead.
