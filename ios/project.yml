@@ -1,0 +1,63 @@
+# XcodeGen project description: `xcodegen generate` turns this into Margin.xcodeproj.
+# The GitHub workflow (.github/workflows/ios.yml) does that on a Mac and builds Margin.ipa.
+name: Margin
+options:
+  bundleIdPrefix: com.margin
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+
+targets:
+  Margin:
+    type: application
+    platform: iOS
+    sources:
+      - path: Margin
+    settings:
+      base:
+        # Change this if you like; Sideloadly can also change it when it installs.
+        PRODUCT_BUNDLE_IDENTIFIER: com.margin.notes
+        PRODUCT_NAME: Margin
+        TARGETED_DEVICE_FAMILY: "1,2"          # iPhone and iPad
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: NO
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        CODE_SIGN_STYLE: Automatic
+    info:
+      path: Margin/Info.plist
+      properties:
+        CFBundleDisplayName: Margin
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UIViewControllerBasedStatusBarAppearance: true
+        UIRequiresFullScreen: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # Your server's address is typed in by you, so the app can't list it here.
+        # Web content may load from any https address (and http on your home network).
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoadsInWebContent: true
+          NSAllowsLocalNetworking: true
+        NSCameraUsageDescription: Margin uses the camera when you take a photo or scan a page to add to your notes.
+        NSMicrophoneUsageDescription: Margin uses the microphone only when you record a video to add to your notes.
+        NSPhotoLibraryAddUsageDescription: Margin saves exported pictures to Photos when you ask it to.
