@@ -57,6 +57,8 @@ export class Editor {
     this.toolbar = this.buildToolbar();
     this.mini = h('button.ed-mini', { title: 'Show toolbar', onclick: () => this.showToolbar(true) }, icon('pen', 22));
     const body = h('div.ed-body', this.panel, h('div.ed-main', this.strip, this.scroller));
+    // always-there Import button: puts a file (homework, handout…) after the page you're looking at
+    if (this.nb.kind === 'notes') body.appendChild(h('button.ed-import', { title: 'Import a file (PDF, picture, PowerPoint) after this page', onclick: () => this.insertFile() }, icon('upload', 18), h('span', 'Import')));
     this.penDot = h('div.pen-hover');
     this.el.append(this.top, this.toolbar, body, this.mini, this.selMenu, this.penDot);
     const dock = localStorage.getItem('nd.tbDock');
@@ -139,6 +141,7 @@ export class Editor {
     this.renderEndCap();
     for (const pv of this.views.values()) { pv.layoutHeight(); this.renderPageHead(pv); }
     this.applyCollapse();
+    this.applyBridges();
     this.updateIndicator();
     if (this.panelOpen) this.renderPanel();
     this.renderStripSoon();
@@ -301,7 +304,9 @@ export class Editor {
   // ---------------- toolbar ----------------
   buildToolbar() {
     const tb = h('footer.tb');
-    const btn = (k, ic, label, title) => h('button.tb-tool', { 'data-tool': k, title: title || label, onclick: () => {
+    const btn = (k, ic, label, title) => h('button.tb-tool', { 'data-tool': k, title: title || label, onclick: e => {
+      // tap the pen, glow pen or highlighter again to open its size / style / colour settings
+      if ((k === 'pen' || k === 'glow' || k === 'hl') && tool().mode === k) { this.penPanel(e.currentTarget); return; }
       // tap Clip again to switch between a box and a freehand loop
       if (k === 'clip' && tool().mode === 'clip') { const f = tool().clipShape === 'free' ? 'box' : 'free'; setClipShape(f); toast(f === 'free' ? 'Clip: draw a loop' : 'Clip: drag a box', 1000); return; }
       setMode(k);
@@ -482,8 +487,8 @@ export class Editor {
       let prev = pages[i] ? pages[i].order : '';
       const next = pages[i + 1] ? pages[i + 1].order : '';
       const docs = ars.map((ar, k) => { prev = orderBetween(prev, next); return { nb: this.nbId, order: prev, del: false, doc: { f: fileId, p: picture ? 0 : k + 1, ar: Math.round(ar * 1e5) / 1e5 } }; });
-      // 3. at the end of the notebook a fresh stretchy page follows, so you can keep writing
-      if (!next) docs.push({ nb: this.nbId, order: orderBetween(prev, ''), del: false, tpl: (cur && cur.page.tpl) || this.nb.tpl || setting('defaultTemplate'), size: 'stretch' });
+      // 3. an endless notes page follows the file (unless one is already there), so you can keep writing
+      if (!next || !isStretch(pages[i + 1])) docs.push({ nb: this.nbId, order: orderBetween(prev, ''), del: false, tpl: (cur && cur.page.tpl) || this.nb.tpl || setting('defaultTemplate'), size: 'stretch' });
       pr.set(0.75, 'Adding pages…');
       const made = [];
       for (const d of docs) made.push(await store.create('page', d));
@@ -516,12 +521,34 @@ export class Editor {
       }
     }
   }
+  // Around an inserted file: keep writing on the page before it, or start a notes page after it
+  applyBridges() {
+    for (const b of [...this.pagesEl.querySelectorAll('.pg-bridge')]) b.remove();
+    if (this.nb.kind !== 'notes') return;
+    for (let i = 0; i < this.order.length; i++) {
+      const pv = this.views.get(this.order[i]), nx = this.views.get(this.order[i + 1]);
+      if (!pv) continue;
+      const p = pv.page, n = nx && nx.page;
+      if (isStretch(p) && n && n.doc) {
+        pv.el.after(h('button.pg-bridge', { title: 'Make this page one page longer', onclick: () => this.continuePage(pv) }, icon('plus', 16), 'Keep writing on this page'));
+      }
+      const lastOfFile = p.doc && !(n && n.doc && n.doc.f === p.doc.f);
+      if (lastOfFile && !(n && isStretch(n))) {
+        const anchor = pv.el.classList.contains('pg-folded') ? pv.el.previousElementSibling && pv.el.previousElementSibling.classList.contains('file-bar') ? pv.el : pv.el : pv.el;
+        anchor.after(h('button.pg-bridge', { title: 'Add an endless notes page after this file', onclick: () => this.addNotesPage(pv.id, (this.nb.tpl && this.nb.tpl !== 'blank') ? this.nb.tpl : setting('defaultTemplate')) }, icon('plus', 16), 'Notes page after this file'));
+      }
+    }
+  }
+  continuePage(pv) {
+    this.setPageFields(pv, { hN: Math.round((pv.hN + LETTER) * 1e4) / 1e4 }, 'Extend page');
+    setTimeout(() => { const top = pv.el.offsetTop + (pv.hN - LETTER) * pv.W - this.scroller.clientHeight * 0.3; this.scroller.scrollTo({ top, behavior: 'smooth' }); }, 60);
+  }
   setCollapsed(f, on) {
     const s = new Set(this.nb.collapsed || []); if (on) s.add(f); else s.delete(f);
     const v = [...s];
     this.nb = Object.assign({}, this.nb, { collapsed: v });
     patch('nb:' + this.nbId, { collapsed: v }).catch(() => {});
-    this.applyCollapse();
+    this.applyCollapse(); this.applyBridges();
     for (const pv of this.views.values()) this.renderPageHead(pv);
     if (on) toast('File collapsed', 900);
   }

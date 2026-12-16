@@ -1,5 +1,12 @@
 # Margin — changes
 
+## 1.1.1
+
+- **Import button** in every notebook (bottom left): puts a PDF, picture or PowerPoint after the page you're on. The note runs to the end of its page first, so the file starts on a fresh page when you export, and an endless notes page follows it.
+- **Keep writing around a file:** a "Keep writing on this page" bar under the page before a file makes it one page longer; a "Notes page after this file" bar adds an endless page after a file when there isn't one.
+- **Pen settings from the toolbar:** tap the Pen, Glow pen or Highlighter again (when it's already selected) to open its size, style and colour settings.
+- **Fixed:** Settings (and folders) were cut off at the bottom on an upright iPad instead of scrolling.
+
 ## 1.1.0 (2026-12-16)
 
 **Server change: run the install command once** (first make the `margin-files` share; see docs/SERVER-GUIDE.md).
