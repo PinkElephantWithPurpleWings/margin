@@ -1226,5 +1226,5 @@ export class Editor {
     if (k === 'b' && this.curPid) { const pv2 = this.views.get(this.curPid); if (pv2) this.commitPage(pv2, { bm: !!pv2.page.bm }, { bm: !pv2.page.bm }, 'Bookmark'); return; }
   }
 
-  toast(t) { toast(t); }
+  toast(t, ms) { toast(t, ms); }
 }

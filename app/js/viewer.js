@@ -53,6 +53,7 @@ export class Viewer {
         body.appendChild(el);
       }
       else if (HTML.includes(e) || m === 'text/html') await this.html(f, body);
+      else if (e === 'json' && await this.notesFile(f, body)) { /* a guide's notes: shown as a card */ }
       else if (m.startsWith('text/') || TEXT.includes(e)) {
         const txt = await (await getBlob(f.cur)).text();
         body.appendChild(h('pre.v-text', txt.length > 2e6 ? txt.slice(0, 2e6) + '\n\n… (preview cut off)' : txt));
@@ -72,7 +73,7 @@ export class Viewer {
   async html(f, body) {
     const fid = idOf(f._id);
     const src = await (await getBlob(f.cur)).text();
-    const { loadState, saveState, onRemoteState } = await import('./pagestate.js');
+    const { loadState, saveState, onRemoteState, importGuideNotes } = await import('./pagestate.js');
     const state = await loadState(fid);
     body.classList.add('v-html');
     const frame = h('iframe.v-frame', { title: f.name, sandbox: 'allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads', allow: 'fullscreen; clipboard-write' });
@@ -99,16 +100,35 @@ export class Viewer {
       const [file] = await pickFiles({ accept: '.json,application/json', multiple: false });
       if (!file) return;
       try {
-        const j = JSON.parse(await file.text());
-        const docs = (j && Array.isArray(j.docs)) ? j.docs : null;
-        if (!docs) throw new Error('That isn’t a notes file from a study guide.');
-        let n = 0;
-        for (const d of docs) if (d && typeof d.id === 'string' && d.data && typeof d.data === 'object') { await saveState(fid, 'db', 'data/users/me/' + d.id, d.data); n++; }
-        toast(n ? `Brought in ${n} saved item${n === 1 ? '' : 's'}` : 'No notes in that file', 2500);
-        if (n) setTimeout(() => this.app.route(), 400);
+        let j; try { j = JSON.parse(await file.text()); } catch (x) { throw new Error('That isn’t a notes file from a study guide.'); }
+        const r = await importGuideNotes(fid, j);
+        toast(r.strokes ? `Added ${r.strokes} stroke${r.strokes === 1 ? '' : 's'} to ${r.pads} pad${r.pads === 1 ? '' : 's'}. Your Margin notes are kept.` : 'Nothing new in that file: you already have all of it', 3500);
+        if (r.strokes) setTimeout(() => this.app.route(), 400);
       } catch (err) { errSnack(err); }
     } }, 'Import notes');
     tog.after(imp);
+  }
+  // a study guide's exported notes: not something to read, so offer to put them into the guide
+  async notesFile(f, body) {
+    const P = await import('./pagestate.js');
+    const j = await P.readNotesFile(idOf(f._id)); if (!j) return false;
+    const g = await P.guideFor(j);
+    const pads = new Set((j.docs || []).filter(d => d && d.id && !String(d.id).includes('~')).map(d => d.id));
+    const go = async () => {
+      btn.disabled = true; btn.textContent = 'Adding…';
+      try {
+        const r = await P.absorbNotesFile(idOf(f._id));
+        toast(r && r.strokes ? `Added ${r.strokes} stroke${r.strokes === 1 ? '' : 's'}. Your Margin notes are kept.` : 'You already had all of these notes');
+        location.hash = '#/file/' + idOf(g._id);
+      } catch (err) { errSnack(err); btn.disabled = false; btn.textContent = 'Add to the guide'; }
+    };
+    const btn = h('button.btn.primary', { onclick: go }, 'Add to the guide');
+    body.append(h('div.empty.notes-card',
+      h('h3', 'Notes from “' + (j.title || 'a study guide') + '”'),
+      h('p', pads.size ? `Handwriting from ${pads.size} writing pad${pads.size === 1 ? '' : 's'}, saved on claude.ai.` : 'Saved on claude.ai.'),
+      g ? h('p', 'Goes into ', h('b', g.name), '. Anything you already wrote there in Margin stays.') : h('p', 'The guide it belongs to isn’t in Margin yet. Add the guide, then open this again.'),
+      g ? btn : null));
+    return true;
   }
   url(blob) { const u = URL.createObjectURL(blob); this.urls.push(u); return u; }
   destroy() { if (this.onMsg) window.removeEventListener('message', this.onMsg); if (this.offRemote) this.offRemote(); for (const u of this.urls) URL.revokeObjectURL(u); this.el.remove(); }
@@ -130,8 +150,10 @@ function mkLS(o,keep){var s={getItem:function(k){k=String(k);return Object.proto
  removeItem:function(k){k=String(k);delete o[k];if(keep)post({margin:'save',ns:'ls',key:k})},
  clear:function(){for(var k in o){delete o[k];if(keep)post({margin:'save',ns:'ls',key:k})}},
  key:function(i){return Object.keys(o)[i]||null}};Object.defineProperty(s,'length',{get:function(){return Object.keys(o).length}});return s}
-var ok=true;try{window.localStorage.getItem('x')}catch(e){ok=false}
-if(!ok){try{Object.defineProperty(window,'localStorage',{value:mkLS(M.ls,true),configurable:true});Object.defineProperty(window,'sessionStorage',{value:mkLS({},false),configurable:true})}catch(e){}}
+// always: Chrome blocks storage in the locked frame, but Safari (iPad) quietly gives it a throwaway one that is
+// wiped when the page closes, so notes saved there were lost
+try{Object.defineProperty(window,'localStorage',{value:mkLS(M.ls,true),configurable:true})}catch(e){}
+try{Object.defineProperty(window,'sessionStorage',{value:mkLS({},false),configurable:true})}catch(e){}
 function col(path){var pre=String(path).replace(/\\/+$/,'')+'/';
  function list(){var out=[];for(var k in M.db){if(k.indexOf(pre)===0&&k.slice(pre.length).indexOf('/')<0){(function(id,v){out.push({id:id,exists:true,data:function(){return cp(v)}})})(k.slice(pre.length),M.db[k])}}return out}
  function snap(){var d=list();return {docs:d,size:d.length,empty:!d.length,forEach:function(f){d.forEach(f)},metadata:{fromCache:false,hasPendingWrites:false}}}

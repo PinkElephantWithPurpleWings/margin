@@ -103,7 +103,8 @@ export function renderSettings(c, app) {
       let u; try { u = await R.storageInfo(); } catch (e) { clear(sb); sb.appendChild(h('p.set-sub', 'Needs the newer server files (run the installer again on Tower).')); return; }
       clear(sb);
       sb.append(
-        h('div.set-kv', h('span', 'On the hard drives'), h('code', `${fmtSize(u.bytes)} (${u.pieces} pieces)`)),
+        h('div.set-kv', h('span', 'Margin files on the hard drives'), h('code', `${fmtSize(u.bytes)} (${u.pieces} pieces)`)),
+        u.free != null ? h('div.set-kv', h('span', 'Free space on those drives'), h('code', `${fmtSize(u.free)} of ${fmtSize(u.total)}`)) : null,
         h('div.set-kv', h('span', 'Last tidy-up'), h('code', u.tier && u.tier.last ? `${fmtWhen(u.tier.last * 1000)} · moved ${fmtSize(u.tier.bytes || 0)}` : 'not yet (runs every night)')),
         u.tier && u.tier.error ? h('p.err-text', u.tier.error) : null,
         h('div.set-acts', h('button.btn.sm', { onclick: async () => { await R.tidyNow(); toast('Moving cold files to the hard drives…'); } }, 'Tidy up now')));
@@ -152,14 +153,14 @@ export function renderSettings(c, app) {
 
   // ---- storage ----
   const st = h('div.set-storage', 'Checking…');
-  sec('Storage on this device', null, st,
+  sec('Storage on this device', 'This is the space the browser on this device lets Margin use for its offline copy, not your server’s drives. Each device has its own limit: an iPad usually allows much more than a desktop browser. Your server keeps the full copy either way.', st,
     h('div.set-acts', h('button.btn.sm', { onclick: async () => { const n = await purgeTrash({ olderThanDays: 30 }); toast(n ? `Removed ${n} old item${n === 1 ? '' : 's'}` : 'Nothing older than 30 days in the trash'); } }, 'Clean up old trash')));
   const adv = h('div.set-adv-b');
   stats().then(s => {
     clear(st);
     st.append(
-      h('div.set-kv', h('span', 'Used'), h('b', s.est ? fmtSize(s.est.usage) : '?')),
-      h('div.set-kv', h('span', 'Free for Margin'), h('b', s.est ? fmtSize(s.est.quota) : '?')),
+      h('div.set-kv', h('span', 'Offline copy on this device'), h('b', s.est ? fmtSize(s.est.usage) : '?')),
+      h('div.set-kv', h('span', 'Most this browser lets Margin keep here'), h('b', s.est ? fmtSize(s.est.quota) : '?')),
       h('div.set-kv', h('span', 'Safe from the browser deleting it'), h('b', s.persisted ? 'Yes' : 'Not yet: add Margin to your Home Screen')),
     );
     adv.prepend(h('div.set-kv', h('span', 'Saved items'), h('b', String(s.docs))), h('div.set-kv', h('span', 'Database name'), h('code', getDBName())));

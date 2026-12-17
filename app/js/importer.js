@@ -26,7 +26,17 @@ export async function uploadFiles(folderId, files) {
     }
   } finally { pr.done(); }
   toast(files.length === 1 ? 'Uploaded' : `Uploaded ${files.length} files`);
+  // a study guide's notes file goes straight into its guide
+  files.forEach((f, i) => { if (/\.json$/i.test(f.name || '')) absorbSoon(ids[i]); });
   return ids;
+}
+export function absorbSoon(fid) {
+  import('./pagestate.js').then(async P => {
+    const r = await P.absorbNotesFile(fid);
+    if (!r) return;
+    if (r.guide) snack(`Added your notes to ${r.guide.name}${r.strokes ? '' : ' (you already had all of them)'}. The notes file went to the trash.`, { action: 'Open guide', onAction: () => { location.hash = '#/file/' + idOf(r.guide._id); }, ms: 8000 });
+    else toast(`These are notes from “${r.title}”, but that guide isn’t in Margin yet. Add the guide, then open the notes file.`, 5000);
+  }).catch(e => console.warn('notes file', e));
 }
 
 const COVERS = ['#0F6E7A', '#2563EB', '#7C3AED', '#DB2777', '#EA7A0C', '#15803D', '#475569', '#B45309'];

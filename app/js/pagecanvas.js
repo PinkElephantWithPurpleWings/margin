@@ -2,11 +2,12 @@
 // extended with regions (slide + notes pad), text boxes, images, shapes, laser and selection tools.
 import { h, rid, clamp } from './util.js';
 import { idOf, strokeId, itemId, putNew, patch, patchMany, idx, putBlob } from './store.js';
-import { packPts, inPoly, dseg, bboxOf, boxHit, translate, scaleAbout, mul, I, isIdentity, roundM, recognizeShape, unionBox, boxesOverlap } from './geom.js';
+import { packPts, inPoly, dseg, bboxOf, boxHit, translate, scaleAbout, mul, I, isIdentity, roundM, unionBox, boxesOverlap, apply, mscale } from './geom.js';
 import { rscale, itemBox, regionsOf, pageHeight, regionAt, regionById, originY, renderPageTo, buildStroke, placeStroke, drawStroke, drawInk, glowOf, GLOW, HALO, haloExtra, isLightColor, drawBackground, strokeColor, segWidth, cmpStroke, RULE, PAD_GAP, FONT, wrapText } from './render.js';
 import { tool, toggleEraser, MODE_LABEL, setting } from './tools.js';
 import { PEN, pal, isDark, hlBlend, withTheme } from './theme.js';
 import { icon } from './icons.js';
+import * as SH from './shapes.js';
 
 const MIN_PAGE_PX = 200;
 
@@ -249,6 +250,20 @@ export class PageView {
     const Hw = (this.H || this.hN * this.W) / this.W;
     v.oy = clamp(v.oy, 0, Math.max(0, Hw - Hw / v.s));
   }
+  // is the page dark under world point w? (reads the drawn background around it)
+  darkUnder(w) {
+    try {
+      const { s, ox, oy } = this.v, W = this.W, d = this.dpr;
+      const px = Math.round((w[0] - ox) * W * s * d), py = Math.round(((w[1] - oy) * W * s - (this.winY || 0)) * d);
+      const R = Math.max(3, Math.round(6 * d)), x0 = Math.max(0, px - R), y0 = Math.max(0, py - R);
+      const cw = Math.min(this.bg.width - x0, 2 * R), ch = Math.min(this.bg.height - y0, 2 * R);
+      if (cw <= 0 || ch <= 0) return false;
+      const a = this.g.bg.getImageData(x0, y0, cw, ch).data;
+      let L = 0, n = 0;
+      for (let i = 0; i < a.length; i += 4) { if (a[i + 3] < 128) continue; L += 0.2126 * a[i] + 0.7152 * a[i + 1] + 0.0722 * a[i + 2]; n++; }
+      return n > 0 && L / n < 110;
+    } catch (e) { return false; }
+  }
   view(g) { const { s, ox, oy } = this.v, W = this.W, d = this.dpr; g.setTransform(d * s, 0, 0, d * s, -ox * W * d * s, -oy * W * d * s - (this.winY || 0) * d); }
   toWorld(cx, cy) { const r = this.surf.getBoundingClientRect(); return [this.v.ox + (cx - r.left) / (this.W * this.v.s), this.v.oy + (cy - r.top) / (this.W * this.v.s)]; }
   toScreen(x, y) { const r = this.surf.getBoundingClientRect(); return [r.left + (x - this.v.ox) * this.W * this.v.s, r.top + (y - this.v.oy) * this.W * this.v.s]; }
@@ -306,7 +321,61 @@ export class PageView {
       const r = 7 / s; g.fillStyle = pal().paper; g.strokeStyle = acc; g.lineWidth = 2 / s;
       g.beginPath(); g.arc(x + w, y + hh, r, 0, 7); g.fill(); g.stroke();
     }
+    if (this.shapeEd) this.drawShapeHandles(g);
     if (this.laser) this.drawLaser(g);
+  }
+  // ---- shapes you can still adjust: handles on the last shape (or one you tapped with the lasso) ----
+  shapeWorld(S) {
+    if (!S || S.del || !S.doc.shp) return null;
+    const r = regionById(this.regions, S.rg), k = rscale(r), ox = r.x, oy = originY(r), m = S.doc.m;
+    const f = q => { const a = m ? apply(m, q[0], q[1]) : q; return [a[0] * k + ox, a[1] * k + oy]; };
+    return SH.mapModel(S.doc.shp, f, (m ? mscale(m) : 1) * k);
+  }
+  drawShapeHandles(g) {
+    const S = this.strokes.get(this.shapeEd.id), M = this.shapeWorld(S);
+    if (!M) { this.shapeEd = null; return; }
+    const s = this.v.s, W = this.W, acc = pal().accent, r = 7 / s;
+    g.lineWidth = 2 / s; g.strokeStyle = acc;
+    for (const hd of SH.handles(M)) {
+      if (hd.rot) { const c = M.c; g.setLineDash([4 / s, 3 / s]); g.beginPath(); g.moveTo(c[0] * W, c[1] * W); g.lineTo(hd.p[0] * W, hd.p[1] * W); g.stroke(); g.setLineDash([]); }
+      g.fillStyle = hd.move ? acc : pal().paper;
+      g.beginPath(); g.arc(hd.p[0] * W, hd.p[1] * W, hd.move ? r * 0.7 : r, 0, 7); g.fill(); g.stroke();
+      if (hd.rot) { g.beginPath(); g.arc(hd.p[0] * W, hd.p[1] * W, r * 0.45, 0.6, 5.4); g.stroke(); }
+    }
+  }
+  shapeHandleAt(w) {
+    if (!this.shapeEd) return null;
+    const S = this.strokes.get(this.shapeEd.id), M = this.shapeWorld(S); if (!M) return null;
+    const tol = 22 / (this.W * this.v.s); let best = null, bd = tol;
+    for (const hd of SH.handles(M)) { const d = Math.hypot(hd.p[0] - w[0], hd.p[1] - w[1]); if (d < bd) { bd = d; best = hd; } }
+    return best ? { S, M, hd: best } : null;
+  }
+  // world model → what the stroke doc stores (its region's own units, no move/resize matrix)
+  shapeFields(S, M) {
+    const r = regionById(this.regions, S.rg), k = rscale(r), ox = r.x, oy = originY(r);
+    const loc = SH.mapModel(M, q => [(q[0] - ox) / k, (q[1] - oy) / k], 1 / k);
+    const pr = S.doc.shp && S.doc.shp.pr != null ? S.doc.shp.pr : 0.5;
+    const pts = SH.render(loc, pr).map(q => [Math.round(q[0] * 1e5) / 1e5, Math.round(q[1] * 1e5) / 1e5, q[2]]);
+    return { d: packPts(pts), shp: SH.packModel(Object.assign(loc, { pr })), m: null };
+  }
+  shapeDragMove(w) {
+    const D = this.shapeDrag; D.w = w;
+    if (D.raf) return;
+    D.raf = requestAnimationFrame(() => {
+      D.raf = 0;
+      const M = SH.dragHandle(D.M0, D.hd.id, D.hd.move ? [D.hd.p[0] + D.w[0] - D.w0[0], D.hd.p[1] + D.w[1] - D.w0[1]] : D.w);
+      D.after = this.shapeFields(D.S, M);
+      this.localPatch(D.S.id, D.after); this.redrawOv();
+    });
+  }
+  shapeDragEnd() {
+    const D = this.shapeDrag; this.shapeDrag = null;
+    if (D.raf) cancelAnimationFrame(D.raf);
+    if (!D.after) return;
+    const M = SH.dragHandle(D.M0, D.hd.id, D.hd.move ? [D.hd.p[0] + D.w[0] - D.w0[0], D.hd.p[1] + D.w[1] - D.w0[1]] : D.w);
+    D.after = this.shapeFields(D.S, M);
+    this.ed.commit('Adjust shape', [{ _id: D.S.id, before: D.before, after: D.after }], this, true);
+    this.redrawOv();
   }
   drawLaser(g) {
     const W = this.W, now = performance.now(), pts = this.laser.pts;
@@ -330,7 +399,7 @@ export class PageView {
       else { g.moveTo(a[0] * this.W, a[1] * this.W); g.lineTo(b[0] * this.W, b[1] * this.W); g.stroke(); }
       g.globalCompositeOperation = 'source-over';
     }
-    if (S.k === 'p' && S.sheet && isDark() && isLightColor(this.curColor)) {
+    if (S.k === 'p' && S.sheet && !S.bk && isDark() && isLightColor(this.curColor)) {
       // outline under light ink on a white slide (dark mode); drawn behind what's already there
       const g = this.g.ink; this.view(g); g.save(); g.globalCompositeOperation = 'destination-over'; g.strokeStyle = g.fillStyle = HALO; g.lineCap = 'round'; g.lineJoin = 'round';
       g.lineWidth = segWidth(S, b[2], this.W) + haloExtra(this.W); g.beginPath();
@@ -489,6 +558,15 @@ export class PageView {
     this.pointerType = e.pointerType;
     const w = this.toWorld(e.clientX, e.clientY);
     const mode = T.mode;
+    if (this.shapeEd && mode !== 'eraser' && mode !== 'serase') {
+      const hit = this.shapeHandleAt(w);
+      if (hit) {
+        const d = hit.S.doc;
+        this.shapeDrag = { S: hit.S, M0: hit.M, hd: hit.hd, w0: w, w, before: { d: d.d, shp: d.shp, m: d.m || null } };
+        return;
+      }
+    }
+    if (this.shapeEd) { this.shapeEd = null; this.redrawOv(); }
     if (this.sel && mode !== 'lasso' && !this.inSelHandle(w) && !this.inSel(w)) this.clearSel();
     if (this.sel && (this.inSelHandle(w) || this.inSel(w)) && (mode === 'lasso' || true)) {
       if (this.inSelHandle(w)) return this.startDrag(w, 'scale');
@@ -513,9 +591,10 @@ export class PageView {
       S.sheet = R0.kind === 'slide' || R0.kind === 'doc';
       const c = T.color && T.color[0] === '#' ? T.color : PEN[T.color];
       if (c) S.c = c;
+      else if (S.sheet && this.darkUnder(w)) S.bk = 1;
     }
     this.cur = S;
-    this.curColor = S.k === 'e' ? '#000' : strokeColor({ k: S.k, c: S.c });
+    this.curColor = S.k === 'e' ? '#000' : strokeColor({ k: S.k, c: S.c, sheet: S.sheet, bk: S.bk });
     this.liveSeg(S, S.pts[0], S.pts[0]);
     this.holdArm(e);
   }
@@ -523,6 +602,7 @@ export class PageView {
     if (e.pointerType === 'touch' && this.sw) { this.swipeMove(e); if (!this.cur) return; }
     if (this.pinch) { if (this.cur) { this.cur = null; this.redrawInk(); } return; }
     if (e.pointerType === 'pen' && !e.buttons && !this.cur) { this.ed.penHover(e, this); return; }   // Apple Pencil hovering
+    if (this.shapeDrag) { e.preventDefault(); this.shapeDragMove(this.toWorld(e.clientX, e.clientY)); return; }
     if (!(this.cur || this.clipSel || this.lasso || this.drag || this.sweep || (this.laser && this.laser.down))) return;
     e.preventDefault();
     if (this.clipSel) {
@@ -543,7 +623,7 @@ export class PageView {
     }
     if (this.sweep) { for (const ev of list) this.sweepAt(this.toWorld(ev.clientX, ev.clientY)); return; }
     const S = this.cur;
-    if (S.locked) return;
+    if (S.locked) { if (S.shape) this.holdAdjust(S, this.toWorld(e.clientX, e.clientY)); return; }
     for (const ev of list) { const q = this.pt(ev), a = S.pts[S.pts.length - 1]; this.liveSeg(S, a, q); S.pts.push(q); }
     this.holdMove(e);
   }
@@ -564,21 +644,39 @@ export class PageView {
     if (!setting('holdShape')) return;
     this.holdT = setTimeout(() => {
       const S = this.cur; if (!S || S.k === 'e' || S.locked || S.pts.length < 6) return;
-      const r = recognizeShape(S.pts);
-      if (!r) return;
-      S.pts = r.pts; S.locked = true;
-      this.redrawInk();
-      // draw the cleaned shape on top as the live preview
-      const tmp = { k: S.k, st: S.st, g: S.g, w: S.w, ws: 1, c: S.c, world: S.pts };
-      if (S.g) { drawStroke(this.g.hl, glowOf(tmp), this.W); this.g.hl.globalCompositeOperation = 'source-over'; }
-      drawStroke(S.k === 'h' ? this.g.hl : this.g.ink, tmp, this.W, this.curColor);
-      this.g.hl.globalCompositeOperation = 'source-over'; this.g.ink.globalCompositeOperation = 'source-over';
-      this.ed.toast(r.kind);
+      const m = SH.recognize(S.pts);
+      if (!m) return;
+      let pr = 0; for (const q of S.pts) pr += q[2] == null ? 0.5 : q[2]; pr = Math.round(pr / S.pts.length * 100) / 100;
+      const last = S.pts[S.pts.length - 1];
+      S.shape0 = m; S.shape = m; S.shapePr = pr; S.holdP0 = [last[0], last[1]];
+      S.pts = SH.render(m, pr); S.locked = true;
+      this.drawHeldShape(S);
+      this.ed.toast(SH.shapeName(m) + ' · keep holding and move to adjust', 1400);
     }, 520);
+  }
+  drawHeldShape(S) {
+    this.redrawInk();
+    // the cleaned shape on top as the live preview
+    const tmp = { k: S.k, st: S.st, g: S.g, w: S.w, ws: 1, c: S.c, sheet: S.sheet, bk: S.bk, world: S.pts };
+    if (S.g) { drawStroke(this.g.hl, glowOf(tmp), this.W); this.g.hl.globalCompositeOperation = 'source-over'; }
+    drawStroke(S.k === 'h' ? this.g.hl : this.g.ink, tmp, this.W, this.curColor);
+    this.g.hl.globalCompositeOperation = 'source-over'; this.g.ink.globalCompositeOperation = 'source-over';
+  }
+  // pen still down after the snap: moving it reshapes the shape
+  holdAdjust(S, w) {
+    S.holdW = w;
+    if (S.holdRaf) return;
+    S.holdRaf = requestAnimationFrame(() => {
+      S.holdRaf = 0; if (this.cur !== S) return;
+      S.shape = SH.holdDrag(S.shape0, S.holdP0, S.holdW);
+      S.pts = SH.render(S.shape, S.shapePr);
+      this.drawHeldShape(S);
+    });
   }
 
   end() {
     clearTimeout(this.holdT); this.hold = null;
+    if (this.shapeDrag) { this.shapeDragEnd(); return; }
     if (this.drag) { this.dragEnd(); return; }
     if (this.laser && this.laser.down) { this.laser.down = false; return; }
     if (this.clipSel) { this.clipEnd(); return; }
@@ -603,9 +701,17 @@ export class PageView {
     const local = S.pts.map(q => [Math.round((q[0] - r.x) / k * 1e5) / 1e5, Math.round((q[1] - originY(r)) / k * 1e5) / 1e5, q[2]]);
     const doc = { _id: strokeId(this.id), pg: this.id, rg: S.rg, k: S.k, w: Math.round(S.w / k * 1e7) / 1e7, d: packPts(local), t: Date.now(), del: false };
     if (S.c) doc.c = S.c;
+    if (S.bk) doc.bk = 1;
     if (S.k === 'p' && S.st && S.st !== 'fountain') doc.st = S.st;
     if (S.k === 'p' && S.g) doc.g = S.g;
+    if (S.shape) {
+      if (S.holdRaf) cancelAnimationFrame(S.holdRaf);
+      const loc = SH.mapModel(S.shape, q => [(q[0] - r.x) / k, (q[1] - originY(r)) / k], 1 / k);
+      doc.shp = SH.packModel(Object.assign(loc, { pr: S.shapePr }));
+      doc.d = packPts(SH.render(loc, S.shapePr).map(q => [Math.round(q[0] * 1e5) / 1e5, Math.round(q[1] * 1e5) / 1e5, q[2]]));
+    }
     const BS = this.addStrokeDoc(doc);
+    if (S.shape) { this.shapeEd = { id: doc._id }; this.redrawOv(); }
     // the incremental drawing used per-segment paths; a full stroke redraw is not needed (SPEC §6)
     if (S.locked) this.req();
     this.ed.commit(S.k === 'e' ? 'Erase' : 'Stroke', [{ _id: doc._id, before: { del: true }, after: { del: false }, create: doc }], this, false);
@@ -646,6 +752,16 @@ export class PageView {
   // ---- lasso (SPEC §2: ≥60% of ≤40 sampled points inside; bbox first) ----
   lassoEnd() {
     const P = this.lasso; this.lasso = null;
+    if (P.length <= 3) {
+      // a tap: if it's on a shape, show its handles so you can adjust it
+      const w = P[0], tol = 14 / (this.W * this.v.s);
+      for (let i = this.list.length - 1; i >= 0; i--) {
+        const S = this.list[i]; if (S.del || !S.doc.shp || !boxHit(S.box, w[0], w[1], tol)) continue;
+        const pts = S.world; let near = false;
+        for (let j = 1; j < pts.length && !near; j++) if (dseg(w[0], w[1], pts[j - 1], pts[j]) < tol) near = true;
+        if (near) { this.sel = null; this.shapeEd = { id: S.id }; this.redrawOv(); this.ed.showSelMenu(this); return; }
+      }
+    }
     const ids = new Set(), items = new Set();
     if (P.length > 3) {
       const lb = bboxOf(P);
@@ -857,7 +973,7 @@ export class PageView {
     const strokes = [], items = [];
     for (const id of this.sel.ids) {
       const S = this.strokes.get(id); if (!S || S.del) continue;
-      strokes.push({ k: S.k, w: S.w * S.ws, c: S.doc.c, d: packPts(S.world.map(q => [q[0] - b[0], q[1] - b[1], q[2]])) });
+      strokes.push({ k: S.k, w: S.w * S.ws, c: S.doc.c, st: S.doc.st, g: S.doc.g, d: packPts(S.world.map(q => [q[0] - b[0], q[1] - b[1], q[2]])) });
     }
     for (const id of this.sel.items) {
       const it = this.items.get(id); if (!it || it.del) continue;
@@ -876,6 +992,10 @@ export class PageView {
       const pts = unpackPtsShift(s.d, x - r.x, y - originY(r)).map(q => [Math.round(q[0] / k * 1e5) / 1e5, Math.round(q[1] / k * 1e5) / 1e5, q[2]]);
       const doc = { _id: strokeId(this.id), pg: this.id, rg: r.id, k: s.k, w: s.w / k, d: packPts(pts), t: now + i, del: false };
       if (s.c) doc.c = s.c;
+      if (s.st) doc.st = s.st;
+      if (s.g) doc.g = s.g;
+      // default ink pasted onto a dark slide turns white, like ink written there
+      if (!s.c && s.k === 'p' && (r.kind === 'slide' || r.kind === 'doc') && this.darkUnder([x + 0.001, y + 0.001])) doc.bk = 1;
       this.addStrokeDoc(doc); creates.push({ _id: doc._id, before: { del: true }, after: { del: false }, create: doc }); newIds.push(doc._id);
     });
     clip.items.forEach((it, i) => {

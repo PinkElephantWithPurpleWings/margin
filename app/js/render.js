@@ -86,7 +86,7 @@ export function regionAt(regions, x, y) {
 // S = { id, doc, k:'p'|'h'|'e', w (normalized), c, local, world, box, t }
 export function buildStroke(doc, regions) {
   const local = unpackPts(doc.d);
-  const S = { id: doc._id, doc, k: doc.k || 'p', st: doc.st, g: doc.g, w: doc.w || 0.003, c: doc.c, local, world: null, box: null, t: doc.t || 0, del: !!doc.del, rg: doc.rg || regions[0].id };
+  const S = { id: doc._id, doc, k: doc.k || 'p', st: doc.st, g: doc.g, w: doc.w || 0.003, c: doc.c, bk: doc.bk, local, world: null, box: null, t: doc.t || 0, del: !!doc.del, rg: doc.rg || regions[0].id };
   placeStroke(S, regions);
   return S;
 }
@@ -107,7 +107,7 @@ export function placeStroke(S, regions) {
 }
 export function strokeColor(S) {
   if (S.k === 'h') return S.c && S.c[0] === '#' ? S.c : hlColor(S.c || 'ink');
-  return inkColor(S.c);
+  return inkColor(S.c, S.sheet, S.bk);
 }
 // Pen width at a point: base × (0.55 + pressure)  (SPEC §2)
 // width multiplier for a pressure value, per pen style (fountain = the original pen)
@@ -130,7 +130,7 @@ export function drawStroke(g, S, W, color) {
   const p = S.world; if (!p || !p.length) return;
   const col = color || strokeColor(S);
   // dark mode: light ink on a white slide/file gets a thin dark outline so it stays readable
-  if (S.k === 'p' && S.sheet && isDark() && isLightColor(col)) {
+  if (S.k === 'p' && S.sheet && !S.bk && isDark() && isLightColor(col)) {
     g.save(); g.globalCompositeOperation = 'destination-over'; g.strokeStyle = g.fillStyle = HALO; g.lineCap = 'round'; g.lineJoin = 'round';
     strokePath(g, S, p, W, haloExtra(W)); g.restore();
   }

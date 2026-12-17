@@ -645,3 +645,5 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .v-body.v-html { padding: 0; display: block; overflow: hidden; }
 .v-frame { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
 .v-frame[hidden], .v-text[hidden] { display: none; }
+.notes-card h3 { color: var(--ink); margin: 0; font-size: 18px; }
+.notes-card .btn { margin-top: 10px; }

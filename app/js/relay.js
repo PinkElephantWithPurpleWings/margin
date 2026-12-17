@@ -69,6 +69,7 @@ export async function relayTick({ quiet = false } = {}) {
           await create('file', { name: it.name, parent: dir, mime: it.mime, size: it.size, cur: pieceVersion(piece), vers: [], star: false, trashedAt: null,
             claude: { id: it.id, rev: it.rev, kind: 'added', at: Date.now(), dir } }, fid);
           added++;
+          if (/\.json$/i.test(it.name || '')) import('./importer.js').then(m => m.absorbSoon(fid));
         } catch (e) { if (e.status !== 409) throw e; }
       } else if (f.claude && f.claude.rev !== it.rev && !f.trashedAt) {
         await setFileVersion(fid, piece, { claude: { id: it.id, rev: it.rev, kind: 'updated', at: Date.now(), dir: f.claude.dir || dir } });

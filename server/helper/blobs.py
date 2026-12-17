@@ -18,6 +18,7 @@ Standard library only.
 """
 import base64
 import hashlib
+import shutil
 import json
 import os
 import tempfile
@@ -230,4 +231,10 @@ def usage():
                 if not x.startswith("."):
                     n += 1
                     total += os.path.getsize(os.path.join(root, x))
-    return {"pieces": n, "bytes": total, "dir": FILES, "coldDays": COLD_DAYS, "tier": status}
+    out = {"pieces": n, "bytes": total, "dir": FILES, "coldDays": COLD_DAYS, "tier": status}
+    try:
+        du = shutil.disk_usage(FILES if os.path.isdir(FILES) else BLOBS)
+        out.update(free=du.free, total=du.total)
+    except Exception:
+        pass
+    return out

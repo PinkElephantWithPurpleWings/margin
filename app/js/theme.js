@@ -39,7 +39,10 @@ export function pal() { return isDark() ? PAL.dark : PAL.light; }
 // layer is drawn with the bright colours at 42% opacity instead — visible on dark paper and on slides.
 export function hlColor(key) { return HL_LIGHT[key] || HL_LIGHT.ink; }
 export function hlLayerAlpha() { return isDark() ? 0.42 : 1; }
-export function inkColor(c) { return c || pal().ink; }
+// The default pen ("ink") picks black or white by what's under it: the theme's paper on note pages, and on slides
+// and PDF pages the page's own colour (bk = it was dark where the stroke started).
+export const INK_ON_LIGHT = '#1A2030', INK_ON_DARK = '#F1F3F8';
+export function inkColor(c, sheet, bk) { return c || (sheet ? (bk ? INK_ON_DARK : INK_ON_LIGHT) : pal().ink); }
 export function hlBlend() { return isDark() ? 'source-over' : 'darken'; }
 // notebook cover thumbnails are kept per theme, so every cover matches the current one
 export function coverKey(nbId) { return 'thumb:' + nbId + (isDark() ? ':d' : ':l'); }

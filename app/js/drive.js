@@ -491,7 +491,8 @@ export class Drive {
   }
   async fileThumb(f) {
     if (!f.cur) return null;
-    const key = 'fthumb:' + idOf(f._id) + ':' + f.cur.v;
+    const isHtml = ['html', 'htm'].includes(extOf(f.name)) || f.mime === 'text/html';
+    const key = (isHtml ? 'hthumb:' : 'fthumb:') + idOf(f._id) + ':' + f.cur.v;
     if (thumbCache.has(key)) return thumbCache.get(key);
     const p = (async () => {
       const c = await localGet(key); if (c) return c.url;
@@ -502,6 +503,10 @@ export class Drive {
         const cv = document.createElement('canvas'); const w = 256, hh = Math.round(256 * (bmp.height || bmp.naturalHeight) / (bmp.width || bmp.naturalWidth));
         cv.width = w; cv.height = Math.min(hh, 512); cv.getContext('2d').drawImage(bmp, 0, 0, w, hh);
         url = cv.toDataURL('image/jpeg', 0.8);
+      }
+      else if (isHtml) {
+        // a picture of the page itself
+        if (f.size < 30e6) { const { htmlThumb } = await import('./htmlthumb.js'); url = htmlThumb(await (await getBlob(f.cur)).text()); }
       }
       else if (/^text\/|json|csv|xml/.test(f.mime || '') || ['txt', 'md', 'csv', 'json', 'log'].includes(extOf(f.name))) {
         if (f.size < 300000) url = textThumb(await (await getBlob(f.cur)).text());

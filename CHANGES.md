@@ -1,5 +1,15 @@
 # Margin — changes
 
+## 1.3.0
+
+- **Smarter shapes.** Draw and hold to snap a line, angle, triangle, box, circle, ellipse, **arc** or **parabola**. Keep holding and move the pen to adjust it: a circle grows, a line's end follows the pen, a box's corner stretches. Lines and sides snap to 0°, 90°, 180° and 270° when you're close.
+- **Adjust shapes afterwards.** A new shape shows handles: drag them to change it (ends, corners, radius, the middle of an arc, a parabola's ends). Box handles include one to rotate it. Tap a shape with the lasso to get its handles back later. Undo works as usual.
+- **The default pen picks black or white by itself.** On slides and PDF pages it checks the colour under the pen: black on light pages, white on dark slides. On note pages it follows light or dark mode.
+- **Study-guide notes from claude.ai merge in by themselves.** Upload the guide's notes file (from its *Export notes for Margin* button), or let Claude put it in your Drive inbox. Margin finds the matching guide, adds the handwriting to what you already wrote there, and puts the notes file in the trash. Opening a notes file shows an *Add to the guide* button.
+- Fixed: on iPad, notes written in web pages were kept only in a throwaway copy and lost when the page closed. They now always go into Margin's synced database.
+- **HTML files show a picture of the page** in the file grid instead of their code.
+- Settings explains the storage numbers: they're what the browser on that device lets Margin keep offline (an iPad allows much more than a desktop browser), not your server's drives. After the next server install, Settings also shows the free space on the server's drives.
+
 ## 1.2.3
 
 - Fixed: web-page notes (study-guide pads) now also work when the iPad has no internet.
