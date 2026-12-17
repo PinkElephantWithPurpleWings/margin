@@ -56,7 +56,7 @@ export const MODE_LABEL = { pen: 'Pen', hl: 'Highlighter', eraser: 'Eraser', ser
 
 // Settings that are not the tool itself
 const SKEY = 'nd.settings';
-const SDEF = { pressure: 'medium', autoExtend: true, holdShape: true, twoFingerUndo: true, defaultTemplate: 'ruled', pageSize: 'stretch', swipeDelete: true, palmGuard: true, scrollPages: 'vertical', toolbarRows: 1 };
+const SDEF = { claudeArchiveDays: 30, pressure: 'medium', autoExtend: true, holdShape: true, twoFingerUndo: true, defaultTemplate: 'ruled', pageSize: 'stretch', swipeDelete: true, palmGuard: true, scrollPages: 'vertical', toolbarRows: 1 };
 let S = Object.assign({}, SDEF);
 try { Object.assign(S, JSON.parse(localStorage.getItem(SKEY) || '{}')); } catch (e) { /* ignore */ }
 export const settings = new Emitter();

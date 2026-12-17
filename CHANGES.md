@@ -1,5 +1,11 @@
 # Margin — changes
 
+## 1.4.0
+
+- **Archive.** Files and notebooks in "From Claude" that you haven't opened or changed for a month tuck themselves into an **Archived** section at the bottom of their folder, so the folder only shows what you're using. Starred ones never move. Opening one brings it back, and so does Claude updating it.
+- Archive anything yourself from its ⋯ (or right-click) menu, and use **Bring back from archive** or **Bring all back** to undo. Archived things still show up in search and Starred.
+- Choose how long before Claude's files tuck away (2 weeks, 1 month, 3 months or never) in Settings → Claude relay.
+
 ## 1.3.1
 
 - Fixed: study-guide notes files didn't find their guide when the guide's name had extra words, like "CE 321 Fluids Final Guide (offline copy).html". Notes files that arrived before Margin could merge them now go into their guides by themselves a few seconds after Margin opens.

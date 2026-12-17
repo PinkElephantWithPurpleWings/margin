@@ -72,7 +72,7 @@ export async function relayTick({ quiet = false } = {}) {
           if (/\.json$/i.test(it.name || '')) import('./importer.js').then(m => m.absorbSoon(fid));
         } catch (e) { if (e.status !== 409) throw e; }
       } else if (f.claude && f.claude.rev !== it.rev && !f.trashedAt) {
-        await setFileVersion(fid, piece, { claude: { id: it.id, rev: it.rev, kind: 'updated', at: Date.now(), dir: f.claude.dir || dir } });
+        await setFileVersion(fid, piece, { claude: { id: it.id, rev: it.rev, kind: 'updated', at: Date.now(), dir: f.claude.dir || dir }, arch: null, archAuto: null });
         updated++;
       } else if (f.claude && !f.trashedAt && (f.claude.dir || FOLDER) !== dir && (f.parent || 'root') === (f.claude.dir || FOLDER)) {
         // moved to another folder in Drive (and not moved by you in Margin): move it here too

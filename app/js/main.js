@@ -95,6 +95,8 @@ class App {
     if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(e => console.warn('sw', e));
     // read the text on PDFs and slides in the background, so search can find it
     setTimeout(() => import('./pdfdoc.js').then(m => m.indexAllPdfs()).catch(() => {}), 12000);
+    // Claude's files nobody opened for a while tuck themselves away (Settings → Claude relay)
+    setTimeout(() => import('./archive.js').then(A => A.autoArchive()).catch(() => {}), 9000);
     // study-guide notes files waiting to go into their guides
     setTimeout(() => import('./pagestate.js').then(async m => {
       const done = await m.absorbPending();
@@ -148,8 +150,10 @@ class App {
       if (!idx.notebooks.get(r.id)) { toast('That notebook is not on this device (yet)'); this.go('#/', true); return; }
       if (this.screen instanceof Editor && this.screen.nbId === r.id) { if (r.page) this.screen.scrollToPage(r.page); return; }
       this.swap(new Editor(this, r.id, { pageId: r.page }));
+      import('./archive.js').then(A => { const nb = idx.notebooks.get(r.id); A.seen(nb); if (nb && nb.kind === 'ann') A.seen(idx.files.get(nb.src)); });
     } else if (r.view === 'file') {
       this.swap(new Viewer(this, r.id));
+      import('./archive.js').then(A => A.seen(idx.files.get(r.id)));
     } else {
       if (this.screen !== this.drive) this.swap(this.drive);
       this.drive.show(r);

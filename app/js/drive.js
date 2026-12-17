@@ -10,6 +10,7 @@ import { renderPdfPage, imageFromBlob, pdfText, pdfTextCached } from './pdfdoc.j
 import { sync, syncConfig } from './sync.js';
 import { theme, coverKey } from './theme.js';
 import { renderSettings } from './settings.js';
+import { folderArchived, setArchived, archiveDays, inClaude } from './archive.js';
 
 const KIND_ICON = { notes: 'notebook', slides: 'slides', ann: 'file' };
 const VIEW_KEY = 'nd.view', SORT_KEY = 'nd.sort';
@@ -224,8 +225,8 @@ export class Drive {
     }
     if (r.view === 'recent') {
       const items = [];
-      for (const f of idx.files.values()) if (live(f)) items.push(f);
-      for (const n of idx.notebooks.values()) if (n.kind !== 'ann' && live(n)) items.push(n);
+      for (const f of idx.files.values()) if (live(f) && !f.arch) items.push(f);
+      for (const n of idx.notebooks.values()) if (n.kind !== 'ann' && live(n) && !n.arch) items.push(n);
       // annotation notebooks make their PDF "recent"
       for (const n of idx.notebooks.values()) if (n.kind === 'ann') { const f = idx.files.get(n.src); if (f && live(f)) f._recent = Math.max(f.mt || 0, n.mt || 0); }
       items.sort((a, b) => (b._recent || b.mt || 0) - (a._recent || a.mt || 0));
@@ -249,13 +250,20 @@ export class Drive {
     clear(c);
     if (r.view === 'home') { this.home(c); c.scrollTop = keep; return; }
     const g = this.gather();
+    // archived things sit in their own section at the bottom of a folder
+    let archived = [];
+    if (r.view === 'folder') {
+      const isA = d => d._id.startsWith('fo:') ? folderArchived(idOf(d._id)) : !!d.arch;
+      archived = [...g.folders, ...g.notebooks, ...g.files].filter(isA);
+      g.folders = g.folders.filter(d => !isA(d)); g.notebooks = g.notebooks.filter(d => !isA(d)); g.files = g.files.filter(d => !isA(d));
+    }
     const folders = this.sorted(g.folders), notebooks = g.recent ? g.notebooks : this.sorted(g.notebooks), files = g.recent ? g.files : this.sorted(g.files);
     if (r.view === 'trash') {
       c.appendChild(h('div.banner', icon('info', 18), h('span', 'Items in the trash are deleted forever after 30 days.'), h('div.grow'),
         (folders.length + notebooks.length + files.length) ? h('button.btn.danger.sm', { onclick: () => this.emptyTrash() }, 'Empty trash') : null));
     }
     if (r.view === 'folder' && r.id === 'root' && !folders.length && !notebooks.length && !files.length) { c.appendChild(this.welcome()); return; }
-    if (!folders.length && !notebooks.length && !files.length) {
+    if (!folders.length && !notebooks.length && !files.length && !archived.length) {
       c.appendChild(this.empty(r));
       if (r.view === 'search') this.searchText(r.q, c);
       return;
@@ -293,8 +301,28 @@ export class Drive {
       sec(r.view === 'recent' ? 'Recent notebooks' : 'Notebooks', notebooks, d => this.nbCard(d));
       sec(r.view === 'recent' ? 'Recent files' : 'Files', files, d => this.fileCard(d));
     }
+    if (archived.length) c.appendChild(this.archivedSec(this.sorted(archived), r));
     if (r.view === 'search') this.searchText(r.q, c);
     c.scrollTop = keep;
+  }
+  archivedSec(list, r) {
+    const open = this.archOpen === r.id;
+    const box = h('div.' + (this.view === 'grid' ? 'grid' : 'list'));
+    for (const d of list) box.appendChild(this.view === 'grid' ? (d._id.startsWith('nb:') ? this.nbCard(d) : d._id.startsWith('fo:') ? this.folderCard(d) : this.fileCard(d)) : this.row(d));
+    const days = archiveDays();
+    const det = h('details.arch-sec', { open },
+      h('summary', icon('archive', 16), h('span', `Archived · ${list.length}`),
+        h('small', r.id === 'fromclaude' || inClaude(idx.folders.get(r.id) || {}) ? (days ? ` Claude’s files you haven’t opened for ${days >= 60 ? Math.round(days / 30) + ' months' : days + ' days'} go here` : '') : '')),
+      box,
+      h('div.set-acts', h('button.btn.sm', { onclick: async () => { for (const d of list) { if (d._id.startsWith('fo:')) await this.unarchiveFolder(idOf(d._id)); else await setArchived([d], false); } toast('Brought back'); } }, 'Bring all back')));
+    det.addEventListener('toggle', () => { this.archOpen = det.open ? r.id : null; });
+    return det;
+  }
+  async unarchiveFolder(fid) {
+    const f = idx.folders.get(fid); if (f && f.arch) await setArchived([f], false);
+    const kids = [...idx.files.values(), ...idx.notebooks.values()].filter(x => (x.parent || 'root') === fid && x.arch);
+    await setArchived(kids, false);
+    for (const s of idx.folders.values()) if ((s.parent || 'root') === fid) await this.unarchiveFolder(idOf(s._id));
   }
   welcome() {
     return h('div.welcome',
@@ -442,11 +470,11 @@ export class Drive {
       return true;
     };
     const card = d => d._id.startsWith('nb:') ? this.nbCard(d) : d._id.startsWith('fo:') ? this.folderCard(d) : this.fileCard(d);
-    const claude = [...idx.files.values()].filter(f => f.claude && live(f)).sort((a, b) => (b.claude.at || 0) - (a.claude.at || 0)).slice(0, 8);
+    const claude = [...idx.files.values()].filter(f => f.claude && live(f) && !f.arch).sort((a, b) => (b.claude.at || 0) - (a.claude.at || 0)).slice(0, 8);
     const starred = [...idx.notebooks.values()].filter(n => n.star && n.kind !== 'ann' && live(n))
       .concat([...idx.files.values()].filter(f => f.star && live(f)), [...idx.folders.values()].filter(f => f.star && live(f) && f._id !== 'fo:fromclaude'))
       .sort((a, b) => (b.mt || 0) - (a.mt || 0));
-    const recent = [...idx.notebooks.values()].filter(n => n.kind !== 'ann' && live(n)).sort((a, b) => (b.mt || 0) - (a.mt || 0)).slice(0, 6);
+    const recent = [...idx.notebooks.values()].filter(n => n.kind !== 'ann' && live(n) && !n.arch).sort((a, b) => (b.mt || 0) - (a.mt || 0)).slice(0, 6);
     let any = sec('From Claude', 'sparkle', claude, card, idx.folders.get('fromclaude') ? '#/f/fromclaude' : null);
     any = sec('Starred', 'star', starred, card, '#/starred') || any;
     any = sec('Jump back in', 'clock', recent, card, '#/recent') || any;
@@ -614,6 +642,10 @@ export class Drive {
       items.push({ label: 'Version history', icon: 'history', onClick: () => this.versions(d), disabled: !(d.vers && d.vers.length) });
     }
     if (t === 'fo') items.push({ label: 'Download as files', icon: 'download', onClick: () => this.downloadFolder(d) });
+    const archNow = t === 'fo' ? folderArchived(id) : !!d.arch;
+    items.push(archNow
+      ? { label: 'Bring back from archive', icon: 'archive', onClick: async () => { if (t === 'fo') await this.unarchiveFolder(id); else await setArchived([d], false); toast('Brought back'); } }
+      : { label: 'Archive', icon: 'archive', onClick: async () => { await setArchived([d], true); toast('Archived. Find it at the bottom of the folder.', 3000); } });
     items.push({ sep: true });
     items.push({ label: 'Move to trash', icon: 'trash', danger: true, hint: 'Del', onClick: () => this.trash([d]) });
     menu(anchor, items, { at, align: 'right' });

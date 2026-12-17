@@ -96,7 +96,10 @@ export function renderSettings(c, app) {
           } }, 'Connect')));
       }
     };
-    sec('Claude relay', null, rb); drawRelay();
+    sec('Claude relay', null, rb,
+      select('Tuck away Claude’s files after', 'Files and notebooks in “From Claude” you haven’t opened or changed for this long move to an Archived section at the bottom of their folder. Starred ones stay. Opening one brings it back, and you can archive anything yourself from its ⋯ menu.',
+        [['14', '2 weeks'], ['30', '1 month'], ['90', '3 months'], ['0', 'Never']], () => String(setting('claudeArchiveDays') == null ? 30 : setting('claudeArchiveDays')), v => { setSetting('claudeArchiveDays', +v); import('./archive.js').then(A => A.autoArchive()); }));
+    drawRelay();
 
     const sb = h('div', h('p.set-sub', 'Checking…'));
     import('./relay.js').then(async R => {

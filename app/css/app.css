@@ -647,3 +647,14 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .v-frame[hidden], .v-text[hidden] { display: none; }
 .notes-card h3 { color: var(--ink); margin: 0; font-size: 18px; }
 .notes-card .btn { margin-top: 10px; }
+
+/* Archived: tucked away at the bottom of a folder */
+.arch-sec { margin: 28px 0 8px; border-top: 1px solid var(--line); padding-top: 12px; }
+.arch-sec > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; color: var(--muted); font-weight: 600; font-size: 14px; padding: 6px 2px; border-radius: 8px; }
+.arch-sec > summary::-webkit-details-marker { display: none; }
+.arch-sec > summary::after { content: '▸'; margin-left: 2px; transition: transform .15s; }
+.arch-sec[open] > summary::after { transform: rotate(90deg); }
+.arch-sec > summary small { font-weight: 400; color: var(--muted); }
+.arch-sec > .grid, .arch-sec > .list { margin-top: 10px; opacity: .85; }
+.arch-sec .set-acts { margin-top: 10px; }
+@media (prefers-reduced-motion: reduce) { .arch-sec > summary::after { transition: none; } }
