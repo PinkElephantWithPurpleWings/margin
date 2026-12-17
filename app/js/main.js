@@ -95,6 +95,11 @@ class App {
     if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(e => console.warn('sw', e));
     // read the text on PDFs and slides in the background, so search can find it
     setTimeout(() => import('./pdfdoc.js').then(m => m.indexAllPdfs()).catch(() => {}), 12000);
+    // study-guide notes files waiting to go into their guides
+    setTimeout(() => import('./pagestate.js').then(async m => {
+      const done = await m.absorbPending();
+      if (done.length) import('./ui.js').then(u => u.snack(done.length === 1 ? `Added your notes to ${done[0].guide.name}` : `Added your notes to ${done.length} guides`, { action: 'Open', onAction: () => { location.hash = '#/file/' + done[0].guide._id.slice(3); }, ms: 8000 }));
+    }).catch(e => console.warn('notes files', e)), 6000);
     window.app = this; // handy for debugging
   }
   // Navigation. Normally the screen lives in the address (#/nb/…) so back/forward and bookmarks work.

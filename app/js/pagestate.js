@@ -117,7 +117,9 @@ export async function importGuideNotes(fileId, j) {
 }
 
 // ---- a notes file (from a guide's "Export notes for Margin") finds its guide and goes into it by itself ----
-const norm = t => String(t || '').toLowerCase().replace(/\.(html?|json)$/, '').replace(/\bnotes\b/g, '').replace(/[^a-z0-9]+/g, '');
+// "CE 321 Fluids Final Guide (offline copy).html" and "CE 321 Fluids Final Guide notes.json" both → "ce321fluidsfinalguide"
+const norm = t => String(t || '').toLowerCase().replace(/\.(html?|json)$/, '').replace(/\([^)]*\)/g, '')
+  .replace(/\b(notes|offline|copy|older|version|latest|final version)\b/g, '').replace(/[^a-z0-9]+/g, '');
 export async function readNotesFile(fileId) {
   const f = idx.files.get(fileId); if (!f || !/\.json$/i.test(f.name || '')) return null;
   if ((f.size || 0) > 60e6) return null;
@@ -127,16 +129,22 @@ export async function readNotesFile(fileId) {
 export async function guideFor(j) {
   const want = norm(j.title); if (!want) return null;
   const html = [...idx.files.values()].filter(f => !f.trashedAt && /\.html?$/i.test(f.name || ''));
+  const newest = list => list.sort((a, b) => (b.mt || 0) - (a.mt || 0))[0];
   const byName = html.filter(f => norm(f.name) === want);
-  if (byName.length) return byName.sort((a, b) => (b.mt || 0) - (a.mt || 0))[0];
-  for (const f of html.slice(0, 80)) {
+  if (byName.length) return newest(byName);
+  // the <title> inside the page (the guide on claude.ai and its Drive copy share it)
+  const byTitle = [];
+  for (const f of html.slice(0, 120)) {
     try {
-      const head = (await (await getBlob(f.cur)).text()).slice(0, 20000);
+      const head = (await (await getBlob(f.cur)).text()).slice(0, 400000);
       const m = /<title[^>]*>([^<]*)<\/title>/i.exec(head);
-      if (m && norm(m[1].replace(/&amp;/g, '&')) === want) return f;
+      if (m && norm(m[1].replace(/&amp;/g, '&')) === want) byTitle.push(f);
     } catch (e) { /* skip */ }
   }
-  return null;
+  if (byTitle.length) return newest(byTitle);
+  // close enough: one name contains the other
+  const near = html.filter(f => { const n = norm(f.name); return n.length > 6 && (n.includes(want) || want.includes(n)); });
+  return near.length ? newest(near) : null;
 }
 // merge it in and put the notes file in the trash. Returns {guide, strokes} or null if it isn't one / no guide.
 export async function absorbNotesFile(fileId) {
@@ -145,4 +153,22 @@ export async function absorbNotesFile(fileId) {
   const r = await importGuideNotes(idOf(g._id), j);
   await patch('fi:' + fileId, { trashedAt: Date.now() });
   return { guide: g, strokes: r.strokes, pads: r.pads };
+}
+
+// notes files that arrived before Margin could merge them (or before their guide did): try them once per
+// version, quietly, a little after start-up
+export async function absorbPending() {
+  const out = [];
+  for (const f of [...idx.files.values()]) {
+    if (f.trashedAt || !/\.json$/i.test(f.name || '') || !f.cur) continue;
+    const key = 'notesfile:' + idOf(f._id) + ':' + f.cur.v;
+    const seen = await localGet(key); if (seen && seen.done) continue;
+    try {
+      const r = await absorbNotesFile(idOf(f._id));
+      // not a notes file, or merged: done. A notes file whose guide isn't here yet: try again next time.
+      if (!r || r.guide) await localPut(key, { done: true, t: Date.now() });
+      if (r && r.guide) out.push(r);
+    } catch (e) { console.warn('notes file', e); }
+  }
+  return out;
 }

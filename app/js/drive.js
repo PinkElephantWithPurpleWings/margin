@@ -61,6 +61,13 @@ export class Drive {
     this.content = h('div.dcontent');
     this.fab = h('button.fab-new', { 'aria-label': 'New', onclick: e => this.newMenu(e.currentTarget) }, icon('plus', 24), h('span', 'New'));
     this.main.append(this.top, this.content, this.fab);
+    // right-click (or long-press) on empty space: the New menu, right where you clicked
+    this.content.addEventListener('contextmenu', e => {
+      if (e.defaultPrevented || ['trash', 'settings'].includes(this.route.view)) return;
+      if (e.target.closest('input, textarea, [contenteditable], a[href]')) return;
+      e.preventDefault();
+      this.newMenu(null, [e.clientX, e.clientY]);
+    });
     this.scrim = h('div.scrim', { onclick: () => this.drawer(false) });
     this.el.append(this.side, this.scrim, this.main);
     this.bindDrop();
@@ -553,7 +560,7 @@ export class Drive {
   }
 
   // ---------------- menus ----------------
-  newMenu(anchor) {
+  newMenu(anchor, at = null) {
     const folder = this.route.view === 'folder' ? this.route.id : 'root';
     menu(anchor, [
       { label: 'Notebook', icon: 'notebook', hint: 'N', onClick: () => this.newNotebookDlg(folder) },
@@ -565,7 +572,7 @@ export class Drive {
       { label: 'Upload a folder', icon: 'folder', onClick: () => this.uploadFolder(folder) },
       isTouchDevice() ? { label: 'Take a photo', icon: 'camera', onClick: () => this.photo(folder) } : null,
       { label: 'Import from GoodNotes', icon: 'download', onClick: () => import('./goodnotes.js').then(m => m.importGoodNotes(folder)).catch(e => errSnack(e)) },
-    ], anchor && anchor.classList.contains('fab-new') ? { align: 'right' } : {});
+    ], at ? { at } : anchor && anchor.classList.contains('fab-new') ? { align: 'right' } : {});
   }
   async homeworkDlg(folder) {
     const files = await pickFiles({ accept: '.pdf,application/pdf,image/*', multiple: false });

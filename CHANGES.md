@@ -1,5 +1,10 @@
 # Margin — changes
 
+## 1.3.1
+
+- Fixed: study-guide notes files didn't find their guide when the guide's name had extra words, like "CE 321 Fluids Final Guide (offline copy).html". Notes files that arrived before Margin could merge them now go into their guides by themselves a few seconds after Margin opens.
+- **Right-click empty space** (or long-press on iPad) in Home, My Drive or a folder to get the New menu right there: notebook, folder, upload and the rest.
+
 ## 1.3.0
 
 - **Smarter shapes.** Draw and hold to snap a line, angle, triangle, box, circle, ellipse, **arc** or **parabola**. Keep holding and move the pen to adjust it: a circle grows, a line's end follows the pen, a box's corner stretches. Lines and sides snap to 0°, 90°, 180° and 270° when you're close.
