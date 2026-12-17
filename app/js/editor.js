@@ -626,6 +626,7 @@ export class Editor {
     this.pushHistory({ label: 'Insert space', changes: [{ _id: 'pg:' + pv.id, before: { gaps: before }, after: { gaps } }, ...moves], pid: pv.id });
     await patchMany(map);
     this.pageChanged(pv); this.renderStripSoon();
+    snack('Writing space added. Drag its bar to resize, × to delete.', { action: 'Undo', onAction: () => this.undo(), ms: 6000 });
   }
   async removeGap(pv, gid) {
     const regions = pv.regions, gi = regions.findIndex(q => q.id === 'gap~' + gid); if (gi < 1) return;
@@ -648,6 +649,7 @@ export class Editor {
     this.pushHistory({ label: 'Remove space', changes: [{ _id: 'pg:' + pv.id, before: { gaps: before }, after: { gaps } }, ...changes], pid: pv.id });
     await patchMany(map);
     this.pageChanged(pv); this.renderStripSoon();
+    snack('Writing space deleted.', { action: 'Undo', onAction: () => this.undo(), ms: 6000 });
   }
 
   showToolbar(on) {

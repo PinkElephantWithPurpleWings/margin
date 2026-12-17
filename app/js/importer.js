@@ -1,7 +1,7 @@
 // Creating things: uploads, notebooks, slide decks, annotation layers on drive files.
 import { baseName, extOf, orderSeq, pickFiles } from './util.js';
 import * as store from './store.js';
-import { idx, create, createFile, addPage, putNewMany, idOf } from './store.js';
+import { idx, create, createFile, addPage, putNewMany, idOf, localGet, localPut } from './store.js';
 import { pdfOf, pageAspects, openPdfBytes, imageFromBlob } from './pdfdoc.js';
 import { progress, toast, snack } from './ui.js';
 import { setting } from './tools.js';
@@ -98,6 +98,35 @@ export async function importSlides(folderId, file, { layout = null } = {}) {
     snack(`Imported ${n} slide${n === 1 ? '' : 's'} into "${nbName}"`, { ms: 4000 });
     return nb;
   } catch (e) { pr.done(); throw e; }
+}
+
+// ---------------- a PDF that is really a slide deck (PowerPoint/Keynote/Slides saved as PDF) ----------------
+// Slide decks are landscape: 16:9 (0.5625), 16:10 (0.625) or 4:3 (0.75) pages. Letter/A4 documents are portrait.
+const slideShaped = ar => ar >= 0.5 && ar <= 0.8;
+export async function looksLikeSlides(fileId) {
+  const f = idx.files.get(fileId); if (!f || !isPdf(f) || !f.cur) return false;
+  const key = 'slideish:' + fileId + ':' + f.cur.v;
+  const c = await localGet(key); if (c && typeof c.v === 'boolean') return c.v;
+  let v = false;
+  try {
+    const pdf = await pdfOf(fileId), n = Math.min(pdf.numPages, 12), ars = [];
+    for (let i = 1; i <= n; i++) { const vp = (await pdf.getPage(i)).getViewport({ scale: 1 }); ars.push(vp.height / vp.width); }
+    v = ars.length > 0 && ars.filter(slideShaped).length / ars.length >= 0.75;
+  } catch (e) { v = false; }
+  await localPut(key, { v });
+  return v;
+}
+export const slidesNbFor = fileId => [...idx.notebooks.values()].find(n => n.kind === 'slides' && n.src === fileId && !n.trashedAt);
+// make (or reuse) a slides notebook for a PDF that's already in Margin; no second copy of the file
+export async function slidesFromFile(fileId, { layout = null } = {}) {
+  const have = slidesNbFor(fileId); if (have) return idOf(have._id);
+  const f = idx.files.get(fileId); if (!f) throw new Error('File not found');
+  const pdf = await pdfOf(fileId), n = pdf.numPages, ars = await pageAspects(pdf);
+  const lay = layout || (innerWidth > 1100 && innerWidth > innerHeight ? 'beside' : 'below');
+  const nb = await create('notebook', { kind: 'slides', name: baseName(f.name), parent: f.parent || 'root', src: fileId, deck: f.name, tpl: 'ruled', cover: '#0F6E7A', star: false, trashedAt: null, layout: lay });
+  const orders = orderSeq(n);
+  for (let i = 0; i < n; i++) await create('page', { nb, order: orders[i], del: false, tpl: 'ruled', slide: { f: fileId, p: i + 1, ar: Math.round(ars[i] * 1e5) / 1e5 }, layout: lay, padH: lay === 'beside' ? null : 0.55 });
+  return nb;
 }
 
 // ---------------- write on any PDF or picture (non-destructive) ----------------

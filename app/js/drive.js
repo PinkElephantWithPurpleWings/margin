@@ -4,6 +4,7 @@ import { icon } from './icons.js';
 import * as store from './store.js';
 import { idx, ev, idOf, children, folderPath, isHidden, isInside, patch, create, getBlob, pagesOf, loadInk, localGet, localPut, replaceFileContent, restoreFileVersion, deleteForever, purgeTrash, getDB } from './store.js';
 import { menu, closeMenu, dialog, promptText, confirmDlg, choose, toast, snack, errSnack, progress } from './ui.js';
+import { looksLikeSlides, slidesFromFile, slidesNbFor } from './importer.js';
 import { uploadFiles, newNotebook, importSlides, annotationNotebook, saveFlattenedCopy, isPdf, isImage, isPptx, COVERS, randomCover } from './importer.js';
 import { renderPageTo, regionsOf } from './render.js';
 import { renderPdfPage, imageFromBlob, pdfText, pdfTextCached } from './pdfdoc.js';
@@ -625,6 +626,7 @@ export class Drive {
       items.push({ label: 'Open', icon: 'eye', onClick: () => this.open(d) });
       if (isPdf(d) || isImage(d)) items.push({ label: 'Write on it', icon: 'pen', onClick: () => this.writeOn(d) });
       if (isPdf(d)) items.push({ label: 'Use as slides (notes beside each slide)', icon: 'slides', onClick: () => this.pdfToSlides(d) });
+      if (isPdf(d)) items.push({ label: 'Write on it as a plain PDF', icon: 'pen', onClick: () => this.writeOn(d, { plain: true }) });
       if (idx.annBySrc.get(id)) items.push({ label: 'Save annotated copy (PDF)', icon: 'export', onClick: () => saveFlattenedCopy(id).catch(e => errSnack(e)) });
     }
     items.push({ sep: true });
@@ -801,16 +803,29 @@ export class Drive {
         h('button.btn.sm', { onclick: async () => { await restoreFileVersion(idOf(d._id), v.v); dd.close(); toast('Version restored'); } }, 'Restore')));
     }
   }
-  async writeOn(d) {
-    try { const nb = await annotationNotebook(idOf(d._id)); this.app.go('#/nb/' + nb); }
-    catch (e) { errSnack(e); }
+  // a PDF opens as slides (notes beside each slide) when its pages are slide-shaped, unless you already
+  // wrote on it as a plain PDF or chose that
+  async writeOn(d, { plain = false } = {}) {
+    const fid = idOf(d._id);
+    try {
+      if (!plain && isPdf(d)) {
+        const sn = slidesNbFor(fid); if (sn) { this.app.go('#/nb/' + idOf(sn._id)); return; }
+        if (!idx.annBySrc.get(fid) && !d.plainPdf && await looksLikeSlides(fid)) {
+          const pr = progress('These look like slides. Setting them up…');
+          let id; try { id = await slidesFromFile(fid); } finally { pr.done(); }
+          this.app.go('#/nb/' + id);
+          snack('Opened as slides, with notes beside each one.', { action: 'Use as a plain PDF', onAction: async () => { await patch(d._id, { plainPdf: true }); const n = idx.notebooks.get(id); if (n) await patch(n._id, { trashedAt: Date.now() }); this.writeOn(idx.files.get(fid), { plain: true }); }, ms: 9000 });
+          return;
+        }
+      }
+      const nb = await annotationNotebook(fid); this.app.go('#/nb/' + nb);
+      if (!plain && isPdf(d) && !d.plainPdf && await looksLikeSlides(fid))
+        snack('This PDF looks like slides.', { action: 'Open as slides', onAction: () => this.pdfToSlides(idx.files.get(fid)), ms: 8000 });
+    } catch (e) { errSnack(e); }
   }
   async pdfToSlides(d) {
-    try {
-      const blob = await getBlob(d.cur);
-      const file = new File([blob], d.name, { type: 'application/pdf' });
-      const id = await importSlides(d.parent || 'root', file); this.app.go('#/nb/' + id);
-    } catch (e) { errSnack(e); }
+    try { const id = await slidesFromFile(idOf(d._id)); this.app.go('#/nb/' + id); }
+    catch (e) { errSnack(e); }
   }
   async duplicateNb(d) {
     const id = idOf(d._id), pr = progress('Duplicating…');

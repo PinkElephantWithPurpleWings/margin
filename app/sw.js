@@ -2,7 +2,7 @@
 // App files: network first (so updates arrive), falling back to the cache when offline.
 // Libraries from the CDN: cache first (they are versioned and never change).
 // The database (/db/) and the converter (/helper/) are never cached.
-const VERSION = 'margin-v14';
+const VERSION = 'margin-v15';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/main.js', 'js/util.js', 'js/icons.js', 'js/theme.js', 'js/tools.js', 'js/geom.js', 'js/libs.js', 'js/store.js',

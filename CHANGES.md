@@ -1,5 +1,10 @@
 # Margin — changes
 
+## 1.4.1
+
+- **Slides saved as PDFs open as slides.** Margin looks at the page shape: wide pages (16:9, 16:10 or 4:3) mean a slide deck, so the PDF opens with notes beside each slide. Tap **Use as a plain PDF** in the message (or pick it from the ⋯ menu) if you'd rather write right on the pages. A PDF you already wrote on stays as it is, and Margin offers **Open as slides** instead.
+- **Writing space is easy to remove.** Each added space now has a **Delete space** button on its bar, and adding or deleting one shows an **Undo** button. Undo/redo in the toolbar works for it too.
+
 ## 1.4.0
 
 - **Archive.** Files and notebooks in "From Claude" that you haven't opened or changed for a month tuck themselves into an **Archived** section at the bottom of their folder, so the folder only shows what you're using. Starred ones never move. Opening one brings it back, and so does Claude updating it.

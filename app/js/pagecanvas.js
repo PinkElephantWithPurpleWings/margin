@@ -52,7 +52,9 @@ export class PageView {
       this.gapKey = gids;
       for (const el of this.gapGrips || []) el.remove();
       this.gapGrips = (p.doc && p.gaps || []).map(g => {
-        const el = h('div.pg-divider.gap-grip', { title: 'Drag to resize this space' }, h('span'));
+        const del = h('button.gap-del', { title: 'Delete this writing space (and what’s written in it)', 'aria-label': 'Delete this writing space',
+          onpointerdown: e => e.stopPropagation(), onclick: e => { e.stopPropagation(); this.ed.removeGap(this, g.id); } }, icon('x', 14), 'Delete space');
+        const el = h('div.pg-divider.gap-grip', { title: 'Drag to resize this space' }, h('span'), del);
         el.dataset.gap = g.id; this.surf.appendChild(el); this.bindGapGrip(el, g.id); return el;
       });
     }
