@@ -257,7 +257,7 @@ export async function addPage(nbId, fields, { after = null, before = null } = {}
 // Copy a page with all of its live ink (for "Duplicate page")
 export async function duplicatePage(pgId) {
   const p = idx.pages.get(pgId); if (!p) return null;
-  const f = {}; for (const k of ['tpl', 'size', 'hN', 'slide', 'doc', 'layout', 'padY', 'padH']) if (p[k] !== undefined) f[k] = p[k];
+  const f = {}; for (const k of ['tpl', 'size', 'hN', 'slide', 'doc', 'layout', 'padY', 'padH', 'nopad']) if (p[k] !== undefined) f[k] = p[k];
   const nid = await addPage(p.nb, f, { after: pgId });
   const ink = await loadInk(pgId);
   const docs = [];

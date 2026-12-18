@@ -664,3 +664,18 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .gap-del { position: absolute; z-index: 3; left: calc(50% + 56px); top: 50%; transform: translateY(-50%); height: 26px; padding: 0 10px 0 7px; border-radius: 13px; border: 1px solid var(--line2); background: var(--panel); color: var(--muted); display: flex; align-items: center; gap: 4px; font: 500 12px/1 inherit; cursor: pointer; white-space: nowrap; }
 .gap-del:hover, .gap-del:focus-visible { color: var(--danger); border-color: var(--danger); }
 @media (pointer: coarse) { .gap-del { height: 34px; border-radius: 17px; font-size: 13px; } }
+
+/* "these look like slides" banner at the top of a PDF */
+.slides-ask { display: flex; align-items: center; gap: 14px; margin: 10px 12px 4px; padding: 14px 16px; border-radius: 14px; background: var(--accent-soft); border: 1.5px solid var(--accent-line); color: var(--ink); animation: slides-ask-in .35s ease-out; }
+.slides-ask > svg { color: var(--accent); flex: none; }
+.slides-ask-t { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
+.slides-ask-t b { font-size: 15px; }
+.slides-ask-t span { font-size: 13px; color: var(--muted); }
+.slides-ask .btn { flex: none; }
+@media (max-width: 640px) { .slides-ask { flex-wrap: wrap; } .slides-ask-t { flex-basis: calc(100% - 40px); } }
+@keyframes slides-ask-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .slides-ask { animation: none; } }
+.pg-hbtn.add-notes { color: var(--accent); font-weight: 600; }
+
+/* the auto black/white pen: a yin-yang swatch */
+.sw-auto, .sw.sw-auto { background: #F7F8FA url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-50 -50 100 100'%3E%3Ccircle r='50' fill='%23F7F8FA'/%3E%3Cpath d='M0-50A50 50 0 0 1 0 50A25 25 0 0 1 0 0A25 25 0 0 0 0-50Z' fill='%23161A22'/%3E%3Ccircle cy='-25' r='7' fill='%23161A22'/%3E%3Ccircle cy='25' r='7' fill='%23F7F8FA'/%3E%3Ccircle r='48.5' fill='none' stroke='%23161A22' stroke-width='3'/%3E%3C/svg%3E") center / 100% 100% no-repeat; }

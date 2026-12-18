@@ -1,5 +1,12 @@
 # Margin — changes
 
+## 1.4.2
+
+- **Slides start clean.** New slide decks show just the slides, with no handwritten notes area. Tap **Add notes** on a slide when you want one, or ⋯ → **Add notes to every slide**. An empty notes area can be removed again from the slide's ⋯ menu. Undo works for all of it.
+- **Much clearer "open as slides" offer.** A PDF whose pages look like slides now shows a banner across the top with **Open as slides** and **Keep as PDF**, instead of a small message at the bottom.
+- **Open as slides button.** Any PDF has an **Open as slides** button in the top bar (and in ⋯). Slide decks have ⋯ → **Write on it as a plain PDF** to go the other way.
+- The auto black/white pen now shows a **yin-yang** swatch, so it's clear it changes colour with the page.
+
 ## 1.4.1
 
 - **Slides saved as PDFs open as slides.** Margin looks at the page shape: wide pages (16:9, 16:10 or 4:3) mean a slide deck, so the PDF opens with notes beside each slide. Tap **Use as a plain PDF** in the message (or pick it from the ⋯ menu) if you'd rather write right on the pages. A PDF you already wrote on stays as it is, and Margin offers **Open as slides** instead.

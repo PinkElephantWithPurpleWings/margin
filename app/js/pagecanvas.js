@@ -94,6 +94,7 @@ export class PageView {
   }
   placeDivider() {
     this.placeGapGrips();
+    if (this.page.slide && this.page.nopad) { this.divider.style.display = 'none'; return; }
     if (!this.page.slide || this.page.layout === 'beside' || !this.W) return;
     const pad = regionById(this.regions, 'pad'), s = this.v.s;
     const y = ((pad.y - PAD_GAP / 2) - this.v.oy) * this.W * s;
@@ -730,7 +731,7 @@ export class PageView {
     }
     if (p.slide) {
       const pad = regionById(this.regions, 'pad');
-      if (S.rg === 'pad' && b[3] > pad.y + pad.h - near) this.ed.setPageFields(this, { padH: Math.round((pad.h + 0.22) * 1e4) / 1e4 }, 'Extend notes');
+      if (S.rg === 'pad' && pad.kind === 'pad' && b[3] > pad.y + pad.h - near) this.ed.setPageFields(this, { padH: Math.round((pad.h + 0.22) * 1e4) / 1e4 }, 'Extend notes');
     } else if (!p.doc && (!p.size || p.size === 'stretch')) {
       if (b[3] > this.hN - near) this.ed.setPageFields(this, { hN: Math.round((this.hN + 0.35) * 1e4) / 1e4 }, 'Extend page');
     }

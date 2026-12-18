@@ -818,9 +818,8 @@ export class Drive {
           return;
         }
       }
+      // (if it looks like slides, the editor shows a banner offering to open it as slides)
       const nb = await annotationNotebook(fid); this.app.go('#/nb/' + nb);
-      if (!plain && isPdf(d) && !d.plainPdf && await looksLikeSlides(fid))
-        snack('This PDF looks like slides.', { action: 'Open as slides', onAction: () => this.pdfToSlides(idx.files.get(fid)), ms: 8000 });
     } catch (e) { errSnack(e); }
   }
   async pdfToSlides(d) {

@@ -46,6 +46,7 @@ export class Editor {
       h('button.icon-btn', { title: 'Pages', 'aria-label': 'Pages', onclick: () => this.togglePanel() }, icon('pages')),
       nb.kind === 'notes' ? h('button.ed-imp', { title: 'Import a file (PDF, picture, PowerPoint) after the page you are on', onclick: () => this.insertFile() }, icon('upload', 18), h('span.ed-imp-l', 'Import')) : null,
       nb.kind === 'notes' ? h('button.icon-btn', { title: 'Add page', 'aria-label': 'Add page', onclick: e => this.addPageMenu(e.currentTarget) }, icon('plus')) : null,
+      this.isPdfAnn() ? h('button.ed-imp', { title: 'Open this PDF as slides, with a notes area for each slide', onclick: () => this.openAsSlides() }, icon('slides', 18), h('span.ed-imp-l', 'Open as slides')) : null,
       h('button.icon-btn', { title: 'Export PDF', 'aria-label': 'Export', onclick: () => this.exportPdf() }, icon('export')),
       h('button.icon-btn', { title: 'More', 'aria-label': 'More', onclick: e => this.moreMenu(e.currentTarget) }, icon('more')),
     );
@@ -59,7 +60,9 @@ export class Editor {
     this.selMenu = h('div.selmenu');
     this.toolbar = this.buildToolbar();
     this.mini = h('button.ed-mini', { title: 'Show toolbar', onclick: () => this.showToolbar(true) }, icon('pen', 22));
-    const body = h('div.ed-body', this.panel, h('div.ed-main', this.strip, this.scroller));
+    this.edMain = h('div.ed-main', this.strip, this.scroller);
+    const body = h('div.ed-body', this.panel, this.edMain);
+    if (this.isPdfAnn()) this.slidesBanner();
     this.penDot = h('div.pen-hover');
     this.el.append(this.top, this.toolbar, body, this.mini, this.selMenu, this.penDot);
     const dock = localStorage.getItem('nd.tbDock');
@@ -104,6 +107,7 @@ export class Editor {
     this.renderStrip();
   }
   destroy() {
+    this.dead = true;
     this.trimEnd();
     this.flushSnapshots();
     this.saveCover();
@@ -178,7 +182,8 @@ export class Editor {
         h('span.pg-num', `Slide ${p.slide.p}`),
         h('span.pg-src', f ? f.name : (this.nb.deck || '')),
         h('div.grow'),
-        h('button.pg-hbtn', { title: p.layout === 'beside' ? 'Notes below' : 'Notes beside', onclick: () => this.toggleLayout(pv) }, icon(p.layout === 'beside' ? 'layoutBelow' : 'layoutBeside', 18)),
+        p.nopad ? h('button.pg-hbtn.txt.add-notes', { title: 'Add a handwritten notes area under this slide', onclick: () => this.commitPage(pv, { nopad: true }, { nopad: null }, 'Add notes') }, icon('plus', 16), 'Add notes')
+          : h('button.pg-hbtn', { title: p.layout === 'beside' ? 'Notes below' : 'Notes beside', onclick: () => this.toggleLayout(pv) }, icon(p.layout === 'beside' ? 'layoutBelow' : 'layoutBeside', 18)),
         h('button.pg-hbtn' + (p.bm ? '.on' : ''), { title: 'Bookmark', onclick: () => this.commitPage(pv, { bm: !!p.bm }, { bm: !p.bm }, 'Bookmark') }, icon('bookmark', 17)),
         h('button.pg-hbtn', { title: 'Slide options', onclick: e => this.pageMenu(pv, e.currentTarget) }, icon('more', 18)),
       );
@@ -439,7 +444,7 @@ export class Editor {
     const tb = (k, ic, l) => h('button.qp-t' + (T.mode === k ? '.on' : ''), { title: l, 'aria-label': l, onclick: done(() => setMode(k)) }, icon(ic, 20));
     const cols = ['ink', 'blue', 'red', 'green', 'orange'].map(k => {
       const b = h('button.qp-c' + (T.color === k ? '.on' : ''), { title: k, 'aria-label': k, onclick: done(() => this.pickColor(k)) });
-      b.style.background = k === 'ink' ? pal().ink : PEN[k]; return b;
+      if (k === 'ink') b.classList.add('sw-auto'); else b.style.background = PEN[k]; return b;
     });
     const widths = [[0.7, 'Fine'], [1, 'Normal'], [1.5, 'Bold'], [2.2, 'Marker']].map(([v, l]) =>
       h('button.qp-w' + ((T.width || 1) === v ? '.on' : ''), { title: l, 'aria-label': l, onclick: done(() => setWidth(v)) }, h('span', { style: { width: (3 + v * 3) + 'px', height: (3 + v * 3) + 'px' } })));
@@ -667,7 +672,8 @@ export class Editor {
     for (const k of keys) {
       const col = k === 'ink' ? pal().ink : PEN[k];
       const b = h('button.sw', { 'aria-label': k, title: k === 'ink' ? (isHl ? 'Yellow' : 'Ink') : k[0].toUpperCase() + k.slice(1), onclick: () => this.pickColor(k) });
-      b.style.background = isHl ? { ink: '#FFE45C', blue: '#9FD3FF', red: '#FFB0B0', green: '#AEF0B8', orange: '#FFD08A' }[k] : col;
+      if (!isHl && k === 'ink') { b.classList.add('sw-auto'); b.title = 'Auto: black on light pages, white on dark'; }
+      else b.style.background = isHl ? { ink: '#FFE45C', blue: '#9FD3FF', red: '#FFB0B0', green: '#AEF0B8', orange: '#FFD08A' }[k] : col;
       if (T.color === k) b.classList.add('on');
       this.swatches.appendChild(b);
     }
@@ -805,7 +811,7 @@ export class Editor {
       b('cut', 'Cut', () => { this.app.clipboard = pv.copySel(); pv.deleteSel(); toast('Cut'); this.syncToolbar(); }),
       b('dup', 'Duplicate', () => { const c = pv.copySel(); const bx = pv.selBox(); pv.clearSel(); pv.paste(c, bx[0] + 0.03, bx[1] + 0.03); }),
       h('span.selm-sep'),
-      ...['ink', 'blue', 'red', 'green', 'orange'].map(k => { const s = h('button.sw.small', { title: 'Recolour', onclick: e => { e.stopPropagation(); pv.recolorSel(k); } }); s.style.background = k === 'ink' ? pal().ink : PEN[k]; return s; }),
+      ...['ink', 'blue', 'red', 'green', 'orange'].map(k => { const s = h('button.sw.small', { title: 'Recolour', onclick: e => { e.stopPropagation(); pv.recolorSel(k); } }); if (k === 'ink') s.classList.add('sw-auto'); else s.style.background = PEN[k]; return s; }),
       h('span.selm-sep'),
       pv.page.slide ? b('anchor', pv.sel && [...pv.sel.ids].every(id => (pv.strokes.get(id) || {}).rg === 'pad') ? 'Pin to slide' : 'Pin to notes', () => {
         const toPad = !(pv.sel && [...pv.sel.ids].every(id => (pv.strokes.get(id) || {}).rg === 'pad'));
@@ -1023,6 +1029,11 @@ export class Editor {
       items.push({ label: 'Insert page after', icon: 'plus', onClick: () => this.addNotesPage(pv.id) });
       items.push({ label: 'Duplicate page', icon: 'dup', onClick: () => this.duplicate(pv) });
     }
+    if (slide && p.nopad) items.push({ label: 'Add notes', icon: 'plus', onClick: () => this.commitPage(pv, { nopad: true }, { nopad: null }, 'Add notes') });
+    if (slide && !p.nopad) {
+      const empty = ![...pv.strokes.values()].some(S => !S.del && S.rg === 'pad') && !pv.itemList.some(it => !it.del && it.rg === 'pad');
+      items.push({ label: empty ? 'Remove notes area' : 'Remove notes area (erase the notes first)', icon: 'minus', disabled: !empty, onClick: () => this.commitPage(pv, { nopad: null }, { nopad: true }, 'Remove notes') });
+    }
     if (p.doc) {
       items.push({ label: 'Insert writing space…', icon: 'plus', onClick: () => this.armGap(pv) });
       (p.gaps || []).slice().sort((a, b) => a.y - b.y).forEach((g, k) => items.push({ label: `Remove space ${k + 1} (and its writing)`, icon: 'minus', onClick: () => this.removeGap(pv, g.id) }));
@@ -1154,6 +1165,24 @@ export class Editor {
     const n = await promptText('Rename notebook', { value: this.nb.name, select: false });
     if (n) await patch('nb:' + this.nbId, { name: n });
   }
+  // ---- a PDF that is really a slide deck ----
+  isPdfAnn() { const f = this.nb.kind === 'ann' && idx.files.get(this.nb.src); return !!(f && /\.pdf$/i.test(f.name || '') || f && f.mime === 'application/pdf'); }
+  async slidesBanner() {
+    const fid = this.nb.src, f = idx.files.get(fid); if (!f) return;
+    const { looksLikeSlides } = await import('./importer.js');
+    if (f.slidesAsk === false || !(await looksLikeSlides(fid)) || this.dead) return;
+    const bar = h('div.slides-ask', { role: 'status' },
+      icon('slides', 22),
+      h('div.slides-ask-t', h('b', 'These pages look like lecture slides'), h('span', 'Open them as slides to get a notes area beside or under each slide. What you wrote here stays on this copy.')),
+      h('button.btn.primary', { onclick: () => this.openAsSlides() }, 'Open as slides'),
+      h('button.btn.ghost', { title: 'Don’t ask again for this file', onclick: () => { bar.remove(); patch(f._id, { slidesAsk: false }, { touch: false }); } }, 'Keep as PDF'));
+    this.edMain.prepend(bar);
+  }
+  async openAsSlides() {
+    const pr = progress('Setting up the slides…');
+    try { const { slidesFromFile } = await import('./importer.js'); const id = await slidesFromFile(this.nb.src); pr.done(); this.app.go('#/nb/' + id); }
+    catch (e) { pr.done(); errSnack(e); }
+  }
   moreMenu(anchor) {
     const kind = this.nb.kind;
     const items = [
@@ -1165,6 +1194,11 @@ export class Editor {
       items.push({ label: 'All slides: notes beside', icon: 'layoutBeside', onClick: () => this.layoutAll('beside') });
       items.push({ label: 'Bookmarked slides only', icon: 'bookmark', onClick: () => this.jumpBookmarks() });
     }
+    if (kind === 'slides' && this.nb.src && idx.files.get(this.nb.src)) {
+      items.push({ label: 'Write on it as a plain PDF', icon: 'pen', onClick: async () => { const { annotationNotebook } = await import('./importer.js'); await patch('fi:' + this.nb.src, { plainPdf: true }, { touch: false }); this.app.go('#/nb/' + await annotationNotebook(this.nb.src)); } });
+      items.push({ label: 'Add notes to every slide', icon: 'plus', onClick: () => this.notesAll(true) });
+    }
+    if (this.isPdfAnn()) items.push({ label: 'Open as slides', icon: 'slides', onClick: () => this.openAsSlides() });
     if (kind === 'ann') {
       items.push({ label: 'Save annotated copy to the drive', icon: 'export', onClick: async () => { const { saveFlattenedCopy } = await import('./importer.js'); saveFlattenedCopy(this.nb.src).catch(e => errSnack(e)); } });
       items.push({ label: 'Show the original file', icon: 'file', onClick: () => { this.app.go('#/file/' + this.nb.src); } });
@@ -1182,6 +1216,14 @@ export class Editor {
     this.pushHistory({ label: 'Layout', changes });
     await patchMany(Object.fromEntries(changes.map(c => [c._id, c.after])));
     toast(layout === 'beside' ? 'Notes beside every slide' : 'Notes below every slide');
+  }
+  async notesAll(on) {
+    const changes = [];
+    for (const pid of this.order) { const p = idx.pages.get(pid); if (p && p.slide && !!p.nopad === on) changes.push({ _id: 'pg:' + pid, before: { nopad: p.nopad || null }, after: { nopad: on ? null : true } }); }
+    if (!changes.length) { toast('Every slide already has notes'); return; }
+    this.pushHistory({ label: 'Add notes', changes });
+    await patchMany(Object.fromEntries(changes.map(c => [c._id, c.after])));
+    toast('Added a notes area to every slide');
   }
   jumpBookmarks() {
     const bm = this.order.filter(pid => (idx.pages.get(pid) || {}).bm);

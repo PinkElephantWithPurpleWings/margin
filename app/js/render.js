@@ -17,11 +17,13 @@ export function regionsOf(p) {
     if (p.layout === 'beside') {
       const sw = 0.6;
       const slide = { id: 'slide', kind: 'slide', x: MARGIN * 0.5, y: MARGIN * 0.5, w: sw, h: sw * ar };
+      if (p.nopad) return [Object.assign(slide, { x: MARGIN, y: MARGIN * 0.6, w: 1 - 2 * MARGIN, h: (1 - 2 * MARGIN) * ar })];
       const px = slide.x + sw + PAD_GAP * 0.6;
       const pad = { id: 'pad', kind: 'pad', x: px, y: (p.padY != null ? p.padY : slide.y), w: 1 - px - MARGIN * 0.5, h: p.padH || Math.max(slide.h, 0.55) };
       return [slide, pad];
     }
     const slide = { id: 'slide', kind: 'slide', x: MARGIN, y: MARGIN * 0.6, w: 1 - 2 * MARGIN, h: (1 - 2 * MARGIN) * ar };
+    if (p.nopad) return [slide];   // no notes area until you tap "Add notes"
     const py = p.padY != null ? p.padY : slide.y + slide.h + PAD_GAP;
     const pad = { id: 'pad', kind: 'pad', x: MARGIN, y: py, w: 1 - 2 * MARGIN, h: p.padH || 0.55 };
     return [slide, pad];

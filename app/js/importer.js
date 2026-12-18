@@ -88,7 +88,7 @@ export async function importSlides(folderId, file, { layout = null } = {}) {
     const now = Date.now();
     const docs = [];
     for (let i = 0; i < n; i++) {
-      docs.push({ nb, order: orders[i], del: false, tpl: 'ruled', slide: { f: fileId, p: i + 1, ar: Math.round(ars[i] * 1e5) / 1e5 }, layout: lay, padH: lay === 'beside' ? null : 0.55 });
+      docs.push({ nb, order: orders[i], del: false, tpl: 'ruled', slide: { f: fileId, p: i + 1, ar: Math.round(ars[i] * 1e5) / 1e5 }, layout: lay, padH: lay === 'beside' ? null : 0.55, nopad: true });
     }
     for (let i = 0; i < docs.length; i++) {
       await create('page', docs[i]);
@@ -125,7 +125,7 @@ export async function slidesFromFile(fileId, { layout = null } = {}) {
   const lay = layout || (innerWidth > 1100 && innerWidth > innerHeight ? 'beside' : 'below');
   const nb = await create('notebook', { kind: 'slides', name: baseName(f.name), parent: f.parent || 'root', src: fileId, deck: f.name, tpl: 'ruled', cover: '#0F6E7A', star: false, trashedAt: null, layout: lay });
   const orders = orderSeq(n);
-  for (let i = 0; i < n; i++) await create('page', { nb, order: orders[i], del: false, tpl: 'ruled', slide: { f: fileId, p: i + 1, ar: Math.round(ars[i] * 1e5) / 1e5 }, layout: lay, padH: lay === 'beside' ? null : 0.55 });
+  for (let i = 0; i < n; i++) await create('page', { nb, order: orders[i], del: false, tpl: 'ruled', slide: { f: fileId, p: i + 1, ar: Math.round(ars[i] * 1e5) / 1e5 }, layout: lay, padH: lay === 'beside' ? null : 0.55, nopad: true });
   return nb;
 }
 
