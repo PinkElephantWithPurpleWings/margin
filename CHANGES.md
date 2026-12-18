@@ -1,5 +1,10 @@
 # Margin — changes
 
+## 1.4.4
+
+- **Better on phones.** The notebook's top bar fits on one line: the page counter no longer stacks up vertically, the title gets the room, the "Saved" words become just the coloured dot, and Export/Import live in the ⋯ and + menus. The toolbar wraps onto a second line so every tool and colour is visible instead of hidden off the edge. In folders, the top shows the folder's full name.
+- **Stronger palm rejection.** While the Apple Pencil is writing, hovering, or has just lifted, touches from your palm are ignored completely: they can't scroll the page, zoom, swipe a slide away, trigger two-finger undo, switch to the eraser or draw (even with "Draw with finger" on). Wide contact patches count as palms too, and the page holds still while the Pencil is down. Two-finger undo now needs both fingers to land together.
+
 ## 1.4.3
 
 - **Add notes sits under the slide.** A slide without notes shows an **Add notes** button right below it.

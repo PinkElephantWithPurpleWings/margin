@@ -44,10 +44,10 @@ export class Editor {
       this.statusEl,
       this.pageInd,
       h('button.icon-btn', { title: 'Pages', 'aria-label': 'Pages', onclick: () => this.togglePanel() }, icon('pages')),
-      nb.kind === 'notes' ? h('button.ed-imp', { title: 'Import a file (PDF, picture, PowerPoint) after the page you are on', onclick: () => this.insertFile() }, icon('upload', 18), h('span.ed-imp-l', 'Import')) : null,
+      nb.kind === 'notes' ? h('button.ed-imp.ed-imp-file', { title: 'Import a file (PDF, picture, PowerPoint) after the page you are on', onclick: () => this.insertFile() }, icon('upload', 18), h('span.ed-imp-l', 'Import')) : null,
       nb.kind === 'notes' ? h('button.icon-btn', { title: 'Add page', 'aria-label': 'Add page', onclick: e => this.addPageMenu(e.currentTarget) }, icon('plus')) : null,
       this.isPdfAnn() ? h('button.ed-imp', { title: 'Open this PDF as slides, with a notes area for each slide', onclick: () => this.openAsSlides() }, icon('slides', 18), h('span.ed-imp-l', 'Open as slides')) : null,
-      h('button.icon-btn', { title: 'Export PDF', 'aria-label': 'Export', onclick: () => this.exportPdf() }, icon('export')),
+      h('button.icon-btn.ed-exp', { title: 'Export PDF', 'aria-label': 'Export', onclick: () => this.exportPdf() }, icon('export')),
       h('button.icon-btn', { title: 'More', 'aria-label': 'More', onclick: e => this.moreMenu(e.currentTarget) }, icon('more')),
     );
     this.strip = h('div.ed-strip');
@@ -85,6 +85,10 @@ export class Editor {
     this.offs.push(ev.on('ink', d => { const pv = this.views.get(d.pg); if (pv) pv.onDoc(d); }));
     this.offs.push(ev.on('notebook', d => { if (idOf(d._id) === this.nbId) { const was = JSON.stringify(this.nb.collapsed || []); this.nb = d; this.titleEl.textContent = d.name; if (JSON.stringify(d.collapsed || []) !== was) this.applyCollapse(); } }));
     this.offs.push(tools.on('change', () => this.syncToolbar()));
+    // never leave the page frozen: any Pencil lift anywhere ends the Pencil's turn
+    const penUp = e => { if (e.pointerType === 'pen' && this.penDown) this.penEnd(); };
+    window.addEventListener('pointerup', penUp, true); window.addEventListener('pointercancel', penUp, true);
+    this.offs.push(() => { window.removeEventListener('pointerup', penUp, true); window.removeEventListener('pointercancel', penUp, true); });
     this.offs.push(theme.on('change', () => { for (const pv of this.views.values()) pv.redraw(); this.syncToolbar(); }));
     this.offs.push(sync.on('status', () => this.syncStatus()));
     this.onResize = debounce(() => { for (const pv of this.views.values()) { pv.layoutHeight(); if (pv.mounted) pv.redraw(); } }, 120);
@@ -1086,6 +1090,15 @@ export class Editor {
       list.appendChild(row);
     }
   }
+  // ---- palm rejection: the Pencil's recent activity, shared by every page ----
+  penRecent(ms = 900) { return this.penDown || Date.now() - (this.penAt || 0) < ms; }
+  penStart() {
+    this.penDown = true; this.penAt = Date.now();
+    // the Pencil wins: stop anything a resting palm started, and freeze the page so it can't drift
+    for (const pv of this.views.values()) { pv.pinch = null; pv.mt = null; pv.ft = null; pv.lastTap = null; if (pv.sw) pv.swipeCancel(); }
+    this.scroller.style.overflowY = 'hidden';
+  }
+  penEnd() { this.penDown = false; this.penAt = Date.now(); this.scroller.style.overflowY = ''; }
   swipeEnabled(pv) { return this.nb.kind === 'slides' && !!pv.page.slide; }
   // a swipe only asks; deleting takes a tap on the red button
   swipeAsk(pv, dir) {

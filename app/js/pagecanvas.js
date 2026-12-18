@@ -450,10 +450,20 @@ export class PageView {
     ov.addEventListener('contextmenu', e => { if (tool().mode === 'lasso' || this.sel) e.preventDefault(); });
     ov.addEventListener('dblclick', e => { if (e.pointerType !== 'touch' && tool().mode !== 'text') this.tryEditItemAt(e); });
   }
+  // ---- palm rejection ----
+  // A palm is a touch that lands while the Pencil is writing, hovering or has just lifted, or a wide
+  // contact patch. Palms never scroll, zoom, swipe, undo, switch tools or draw.
+  isPalmTouch(t) { return (t.radiusX || 0) > 24 || (t.radiusY || 0) > 24; }
   onTouchStart(e) {
     for (let i = 0; i < e.touches.length; i++) if (e.touches[i].touchType === 'stylus') { e.preventDefault(); return; }
+    if (this.palm || this.ed.penRecent() || [...e.changedTouches].some(t => this.isPalmTouch(t))) {
+      this.palm = true; this.mt = null; this.ft = null; this.lastTap = null; this.pinch = null; this.swipeCancel();
+      if (e.cancelable) e.preventDefault();
+      return;
+    }
     // multi-finger tap tracking (two-finger tap = undo, three = redo)
     if (!this.mt) this.mt = { t0: Date.now(), max: 0, moved: 0, start: new Map() };
+    else if (Date.now() - this.mt.t0 > 160) this.mt.late = true;
     for (const t of e.changedTouches) this.mt.start.set(t.identifier, [t.clientX, t.clientY]);
     this.mt.max = Math.max(this.mt.max, e.touches.length);
     this.tapStart(e);
@@ -471,6 +481,7 @@ export class PageView {
     if (tool().finger && e.cancelable) e.preventDefault();
   }
   onTouchMove(e) {
+    if (this.palm || this.ed.penDown) { if (e.cancelable) e.preventDefault(); return; }
     if (this.mt) for (const t of e.changedTouches) { const s = this.mt.start.get(t.identifier); if (s) this.mt.moved = Math.max(this.mt.moved, Math.hypot(t.clientX - s[0], t.clientY - s[1])); }
     this.tapMove(e);
     if (this.pinch && e.touches.length === 2) {
@@ -489,10 +500,11 @@ export class PageView {
     if ((this.cur || this.lasso || this.drag || this.sweep || tool().finger || (this.sw && this.sw.active)) && e.cancelable) e.preventDefault();
   }
   onTouchEnd(e) {
+    if (this.palm) { if (e.touches.length === 0) this.palm = false; if (e.cancelable) e.preventDefault(); return; }
     if (this.pinch && e.touches.length < 2) { const was = this.pinch.live; this.pinch = null; if (was) this.redraw(); }
     if (e.touches.length === 0 && this.mt) {
       const m = this.mt; this.mt = null;
-      if (setting('twoFingerUndo') && Date.now() - m.t0 < 320 && m.moved < 12) {
+      if (setting('twoFingerUndo') && !m.late && Date.now() - m.t0 < 320 && m.moved < 12 && !this.ed.penRecent(1500)) {
         if (m.max === 2) { this.ed.undo(); this.ed.toast('Undo'); this.lastTap = null; this.ft = null; return; }
         if (m.max === 3) { this.ed.redo(); this.ed.toast('Redo'); this.lastTap = null; this.ft = null; return; }
       }
@@ -505,7 +517,7 @@ export class PageView {
   tapEnd(e) {
     if (!this.ft || e.touches.length > 0) { if (e.touches.length === 0) this.ft = null; return; }
     const now = Date.now(), me = this.ft; this.ft = null;
-    const isTap = now - me.t0 < 280 && me.moved < 14;
+    const isTap = now - me.t0 < 280 && me.moved < 14 && !this.ed.penRecent(1500);
     if (!isTap) { this.lastTap = null; return; }
     const lt = this.lastTap;
     if (lt && now - lt.t < 380 && Math.hypot(me.x - lt.x, me.y - lt.y) < 45) {
@@ -557,6 +569,9 @@ export class PageView {
     this.ed.penHover(null);
     if (this.ed.gapArm === this) { e.preventDefault(); this.ed.placeGap(this, this.toWorld(e.clientX, e.clientY)[1]); return; }
     const T = tool();
+    if (e.pointerType === 'pen') this.ed.penStart();
+    // finger drawing on: still never draw with a palm or right after the Pencil
+    if (e.pointerType === 'touch' && T.finger && (this.palm || this.ed.penRecent() || (e.width || 0) > 48 || (e.height || 0) > 48)) { e.preventDefault(); return; }
     if (e.pointerType === 'touch' && (!T.finger || this.pinch)) {
       // one finger: scroll (browser) — but watch for a sideways swipe to delete a slide
       if (!this.pinch) this.swipeStart(e);
@@ -610,6 +625,7 @@ export class PageView {
     this.holdArm(e);
   }
   onMove(e) {
+    if (e.pointerType === 'pen') this.ed.penAt = Date.now();
     if (e.pointerType === 'touch' && this.sw) { this.swipeMove(e); if (!this.cur) return; }
     if (this.pinch) { if (this.cur) { this.cur = null; this.redrawInk(); } return; }
     if (e.pointerType === 'pen' && !e.buttons && !this.cur) { this.ed.penHover(e, this); return; }   // Apple Pencil hovering
@@ -639,10 +655,12 @@ export class PageView {
     this.holdMove(e);
   }
   onUp(e) {
+    if (e.pointerType === 'pen') this.ed.penEnd();
     if (e.pointerType === 'touch' && this.sw) { this.swipeEnd(e); if (!this.cur && !this.drag) return; }
     this.end();
   }
   onCancel(e) {
+    if (e.pointerType === 'pen') this.ed.penEnd();
     if (e.pointerType === 'touch' && this.sw) { this.swipeCancel(); }
     this.end();
   }
@@ -1121,7 +1139,7 @@ export class PageView {
 
   // ---- swipe a page away (slides) ----
   swipeStart(e) {
-    if (!setting('swipeDelete') || !this.ed.swipeEnabled(this) || this.v.s > 1.01) return;
+    if (!setting('swipeDelete') || !this.ed.swipeEnabled(this) || this.v.s > 1.01 || this.palm || this.ed.penRecent(1500)) return;
     // starting on the notes pad swipes just the notes away; anywhere else, the whole slide
     const [wx, wy] = this.toWorld(e.clientX, e.clientY), pad = this.page.slide && !this.page.nopad && this.regions.find(r => r.kind === 'pad');
     const part = pad && wx >= pad.x && wx <= pad.x + pad.w && wy >= pad.y && wy <= pad.y + pad.h ? 'pad' : 'page';

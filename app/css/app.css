@@ -692,3 +692,40 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .pad-ghost.armed .pad-ghost-l { display: flex; }
 .pad-ghost.armed { box-shadow: 0 0 0 2px var(--danger), 0 8px 24px rgba(0,0,0,.25); }
 @media (prefers-reduced-motion: reduce) { .pad-ghost.back { transition: none; } }
+
+/* ---- phones: the editor's top bar fits on one line ---- */
+.ed-pageind { white-space: nowrap; flex: none; }
+@media (max-width: 600px) {
+  .ed-top { gap: 0; padding-left: 4px; padding-right: 4px; }
+  .ed-top .icon-btn { width: 40px; flex: none; }
+  .ed-title { max-width: none; flex: 0 1 auto; padding: 6px 6px; font-size: 16px; }
+  .tb-status { font-size: 0; padding: 0 6px; }               /* just the coloured dot */
+  .tb-status::before { margin-right: 0 !important; }
+  .ed-pageind { padding: 0 4px; font-size: 12.5px; }
+  .ed-exp, .ed-imp-file { display: none !important; }       /* both live in the ⋯ and + menus */
+  .ed-imp { width: 40px; height: 40px; margin: 0 2px; }
+}
+/* ---- phones: the toolbar wraps onto a second line instead of hiding tools off-screen ---- */
+@media (max-width: 600px) {
+  .tb:not(.two) .tb-row:first-child { flex-wrap: wrap; justify-content: center; overflow: visible; row-gap: 2px; }
+  .tb .tb-grip { display: none; }
+  .tb:not(.two) .tb-tool { min-width: 38px; }
+}
+@media (max-width: 600px) {
+  .tb:not(.two) .sw { width: 26px; height: 26px; }
+  .tb:not(.two) .tb-sw { gap: 4px; padding: 0 2px; }
+  .tb:not(.two) .tb-size { font-size: 0; width: 34px; height: 34px; padding: 0; justify-content: center; border-radius: 17px; border: 1px solid var(--line); }
+  .tb:not(.two) .tb-size .wdot { margin: 0; }
+}
+@media (max-width: 600px) {
+  .tb:not(.two) .tb-tool { min-width: 36px; padding: 0 2px; }
+  .tb:not(.two) .tb-sep { margin: 0 1px; }
+  .tb:not(.two) .tb-sw { gap: 3px; padding: 0; }
+  .tb:not(.two) .tb-row:first-child { column-gap: 1px; }
+}
+/* ---- phones: the folder path shows just the folder you're in (the menu has the tree) ---- */
+@media (max-width: 600px) {
+  .crumbs > a.crumb:not(:last-of-type), .crumbs > .ic { display: none; }
+  .crumbs > .crumb:last-of-type { max-width: none; flex: 0 1 auto; min-width: 0; }
+}
+@media (max-width: 860px) { .dtop > .grow { display: none; } }
