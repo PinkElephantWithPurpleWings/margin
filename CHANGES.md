@@ -1,5 +1,10 @@
 # Margin — changes
 
+## 1.4.3
+
+- **Add notes sits under the slide.** A slide without notes shows an **Add notes** button right below it.
+- **Swipe notes away like a slide.** Swipe sideways on a slide's notes area to delete just the notes (the slide stays). Margin asks Keep or Delete first, and Undo brings them back. Swiping on the slide itself still deletes the whole slide.
+
 ## 1.4.2
 
 - **Slides start clean.** New slide decks show just the slides, with no handwritten notes area. Tap **Add notes** on a slide when you want one, or ⋯ → **Add notes to every slide**. An empty notes area can be removed again from the slide's ⋯ menu. Undo works for all of it.

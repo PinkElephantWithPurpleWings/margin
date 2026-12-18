@@ -182,8 +182,7 @@ export class Editor {
         h('span.pg-num', `Slide ${p.slide.p}`),
         h('span.pg-src', f ? f.name : (this.nb.deck || '')),
         h('div.grow'),
-        p.nopad ? h('button.pg-hbtn.txt.add-notes', { title: 'Add a handwritten notes area under this slide', onclick: () => this.commitPage(pv, { nopad: true }, { nopad: null }, 'Add notes') }, icon('plus', 16), 'Add notes')
-          : h('button.pg-hbtn', { title: p.layout === 'beside' ? 'Notes below' : 'Notes beside', onclick: () => this.toggleLayout(pv) }, icon(p.layout === 'beside' ? 'layoutBelow' : 'layoutBeside', 18)),
+        p.nopad ? '' : h('button.pg-hbtn', { title: p.layout === 'beside' ? 'Notes below' : 'Notes beside', onclick: () => this.toggleLayout(pv) }, icon(p.layout === 'beside' ? 'layoutBelow' : 'layoutBeside', 18)),
         h('button.pg-hbtn' + (p.bm ? '.on' : ''), { title: 'Bookmark', onclick: () => this.commitPage(pv, { bm: !!p.bm }, { bm: !p.bm }, 'Bookmark') }, icon('bookmark', 17)),
         h('button.pg-hbtn', { title: 'Slide options', onclick: e => this.pageMenu(pv, e.currentTarget) }, icon('more', 18)),
       );
@@ -1031,8 +1030,7 @@ export class Editor {
     }
     if (slide && p.nopad) items.push({ label: 'Add notes', icon: 'plus', onClick: () => this.commitPage(pv, { nopad: true }, { nopad: null }, 'Add notes') });
     if (slide && !p.nopad) {
-      const empty = ![...pv.strokes.values()].some(S => !S.del && S.rg === 'pad') && !pv.itemList.some(it => !it.del && it.rg === 'pad');
-      items.push({ label: empty ? 'Remove notes area' : 'Remove notes area (erase the notes first)', icon: 'minus', disabled: !empty, onClick: () => this.commitPage(pv, { nopad: null }, { nopad: true }, 'Remove notes') });
+      items.push({ label: 'Delete notes area', icon: 'trash', onClick: () => this.removeNotes(pv) });
     }
     if (p.doc) {
       items.push({ label: 'Insert writing space…', icon: 'plus', onClick: () => this.armGap(pv) });
@@ -1101,7 +1099,29 @@ export class Editor {
     pv.el.appendChild(bar); this.askEl = bar;
     this.askT = setTimeout(() => this.clearSwipeAsk(), 6000);
   }
-  clearSwipeAsk() { clearTimeout(this.askT); if (this.askEl) { this.askEl.remove(); this.askEl = null; } }
+  // swiping just the notes pad: ask, then delete the pad and what's written on it (undoable)
+  notesSwipeAsk(pv, dir) {
+    this.clearSwipeAsk();
+    const stop = e => e.stopPropagation();
+    const bar = h('div.pg-ask', { onpointerdown: stop },
+      h('span', 'Delete these notes?'),
+      h('button.btn.sm', { onclick: e => { stop(e); this.clearSwipeAsk(); } }, 'Keep'),
+      h('button.btn.sm.danger', { onclick: e => { stop(e); this.askEl = null; bar.remove(); clearTimeout(this.askT); pv.ghostAway(dir); setTimeout(() => this.removeNotes(pv), 240); } }, icon('trash', 16), 'Delete'));
+    pv.el.appendChild(bar); this.askEl = bar; this.askPv = pv;
+    this.askT = setTimeout(() => this.clearSwipeAsk(), 6000);
+  }
+  async removeNotes(pv) {
+    const changes = [{ _id: 'pg:' + pv.id, before: { nopad: null }, after: { nopad: true } }];
+    for (const S of pv.strokes.values()) if (!S.del && S.rg === 'pad') changes.push({ _id: S.id, before: { del: false }, after: { del: true } });
+    for (const it of pv.itemList) if (!it.del && it.rg === 'pad') changes.push({ _id: it._id, before: { del: false }, after: { del: true } });
+    for (const c of changes.slice(1)) pv.localPatch(c._id, c.after);
+    const p = Object.assign({}, pv.page, { nopad: true }); pv.setPage(p); idx.pages.set(pv.id, p);
+    this.pushHistory({ label: 'Delete notes', changes, pid: pv.id });
+    await patchMany(Object.fromEntries(changes.map(c => [c._id, c.after])));
+    this.renderPageHead(pv); this.pageChanged(pv); this.renderStripSoon();
+    snack('Notes deleted.', { action: 'Undo', onAction: () => this.undo(), ms: 6000 });
+  }
+  clearSwipeAsk() { clearTimeout(this.askT); if (this.askEl) { this.askEl.remove(); this.askEl = null; } if (this.askPv) { this.askPv.ghostBack(); this.askPv = null; } }
   async swipeDelete(pv, dir) {
     const el = pv.el;
     el.classList.add('swipe-out'); el.style.transform = `translateX(${dir * 110}%) rotate(${dir * 6}deg)`; el.style.opacity = '0';

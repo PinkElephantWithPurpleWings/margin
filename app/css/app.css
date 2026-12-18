@@ -679,3 +679,16 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 
 /* the auto black/white pen: a yin-yang swatch */
 .sw-auto, .sw.sw-auto { background: #F7F8FA url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-50 -50 100 100'%3E%3Ccircle r='50' fill='%23F7F8FA'/%3E%3Cpath d='M0-50A50 50 0 0 1 0 50A25 25 0 0 1 0 0A25 25 0 0 0 0-50Z' fill='%23161A22'/%3E%3Ccircle cy='-25' r='7' fill='%23161A22'/%3E%3Ccircle cy='25' r='7' fill='%23F7F8FA'/%3E%3Ccircle r='48.5' fill='none' stroke='%23161A22' stroke-width='3'/%3E%3C/svg%3E") center / 100% 100% no-repeat; }
+
+/* "Add notes" under a slide that has no notes area yet */
+.add-notes-below { position: absolute; left: 50%; transform: translateX(-50%); z-index: 2; display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 16px 0 12px; border-radius: 17px; border: 1.5px dashed var(--accent-line); background: var(--panel); color: var(--accent); font: 600 14px/1 inherit; cursor: pointer; white-space: nowrap; }
+.add-notes-below:hover, .add-notes-below:focus-visible { border-style: solid; background: var(--accent-soft); }
+/* swiping the notes pad away */
+.pad-cover { position: absolute; z-index: 3; background: var(--bg); border-radius: 8px; pointer-events: none; }
+.pad-ghost { position: absolute; z-index: 4; pointer-events: none; border-radius: 8px; overflow: hidden; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
+.pad-ghost canvas { display: block; }
+.pad-ghost.back { transition: transform .24s ease, opacity .24s ease; }
+.pad-ghost-l { position: absolute; top: 10px; right: 12px; display: none; align-items: center; gap: 5px; padding: 5px 10px; border-radius: 14px; background: var(--danger); color: #fff; font: 600 12px/1 inherit; }
+.pad-ghost.armed .pad-ghost-l { display: flex; }
+.pad-ghost.armed { box-shadow: 0 0 0 2px var(--danger), 0 8px 24px rgba(0,0,0,.25); }
+@media (prefers-reduced-motion: reduce) { .pad-ghost.back { transition: none; } }

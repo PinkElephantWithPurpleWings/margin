@@ -35,7 +35,7 @@ export function pageHeight(p) {
   if (p.slide) {
     const r = regionsOf(Object.assign({}, p, { _measure: 1 }));
     let b = 0; for (const g of r) b = Math.max(b, g.y + g.h);
-    return Math.max(b + MARGIN * 0.8, p.hN || 0);
+    return Math.max(b + MARGIN * 0.8 + (p.nopad ? 0.075 : 0), p.hN || 0);   // nopad: room for the "Add notes" button
   }
   if (p.doc) return Math.max((p.doc.ar || 1.294) + gapTotal(p), p.hN || 0);
   if (p.size && p.size !== 'stretch' && PAGE_SIZES[p.size]) return PAGE_SIZES[p.size];

@@ -35,6 +35,9 @@ export class PageView {
     this.el.appendChild(this.surf);
     this.divider = h('div.pg-divider', { title: 'Drag to move the notes pad' }, h('span'));
     this.surf.appendChild(this.divider);
+    this.addNotesBtn = h('button.add-notes-below', { title: 'Add a handwritten notes area under this slide', onpointerdown: e => e.stopPropagation(),
+      onclick: e => { e.stopPropagation(); this.ed.commitPage(this, { nopad: true }, { nopad: null }, 'Add notes'); } }, icon('plus', 16), 'Add notes');
+    this.surf.appendChild(this.addNotesBtn);
     this.grip = h('div.pg-grip', { title: 'Drag down to extend' }, h('span.pg-grip-bar'), h('span.pg-grip-txt', 'drag to extend'));
     this.el.appendChild(this.grip);
     this.updateChrome();
@@ -45,7 +48,7 @@ export class PageView {
   updateChrome() {
     const p = this.page;
     // notes pages grow by themselves as you scroll and write; the drag handle is only for a slide's notes pad
-    this.grip.style.display = p.slide ? '' : 'none';
+    this.grip.style.display = p.slide && !p.nopad ? '' : 'none';
     this.divider.style.display = p.slide && p.layout !== 'beside' ? '' : 'none';
     const gids = (p.doc && p.gaps || []).map(g => g.id).join(',');
     if (gids !== this.gapKey) {
@@ -94,7 +97,12 @@ export class PageView {
   }
   placeDivider() {
     this.placeGapGrips();
-    if (this.page.slide && this.page.nopad) { this.divider.style.display = 'none'; return; }
+    this.addNotesBtn.style.display = 'none';
+    if (this.page.slide && this.page.nopad) {
+      this.divider.style.display = 'none';
+      if (this.W) { const sl = this.regions[0], s = this.v.s; this.addNotesBtn.style.display = ''; this.addNotesBtn.style.top = ((sl.y + sl.h + 0.012) - this.v.oy) * this.W * s + 'px'; }
+      return;
+    }
     if (!this.page.slide || this.page.layout === 'beside' || !this.W) return;
     const pad = regionById(this.regions, 'pad'), s = this.v.s;
     const y = ((pad.y - PAD_GAP / 2) - this.v.oy) * this.W * s;
@@ -1114,18 +1122,27 @@ export class PageView {
   // ---- swipe a page away (slides) ----
   swipeStart(e) {
     if (!setting('swipeDelete') || !this.ed.swipeEnabled(this) || this.v.s > 1.01) return;
-    this.sw = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), active: false, dx: 0 };
+    // starting on the notes pad swipes just the notes away; anywhere else, the whole slide
+    const [wx, wy] = this.toWorld(e.clientX, e.clientY), pad = this.page.slide && !this.page.nopad && this.regions.find(r => r.kind === 'pad');
+    const part = pad && wx >= pad.x && wx <= pad.x + pad.w && wy >= pad.y && wy <= pad.y + pad.h ? 'pad' : 'page';
+    this.sw = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), active: false, dx: 0, part };
   }
   swipeMove(e) {
     const sw = this.sw; if (!sw || e.pointerId !== sw.id) return;
     const dx = e.clientX - sw.x, dy = e.clientY - sw.y;
     if (!sw.active) {
       if (Math.abs(dy) > 16 && Math.abs(dy) > Math.abs(dx)) { this.sw = null; return; }
-      if (Math.abs(dx) > 18 && Math.abs(dx) > Math.abs(dy) * 1.8) { sw.active = true; this.el.classList.add('swiping'); try { this.ov.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ } }
+      if (Math.abs(dx) > 18 && Math.abs(dx) > Math.abs(dy) * 1.8) { sw.active = true; if (sw.part === 'pad') this.padGhost(); else this.el.classList.add('swiping'); try { this.ov.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ } }
       else return;
     }
     sw.dx = dx;
     const w = this.el.clientWidth;
+    if (sw.part === 'pad' && this.ghost) {
+      this.ghost.style.transform = `translateX(${dx}px) rotate(${dx / w * 2}deg)`;
+      this.ghost.style.opacity = String(1 - Math.min(0.7, Math.abs(dx) / w));
+      this.ghost.classList.toggle('armed', Math.abs(dx) > w * 0.33);
+      return;
+    }
     this.el.style.transform = `translateX(${dx}px) rotate(${dx / w * 3}deg)`;
     this.el.style.opacity = String(1 - Math.min(0.7, Math.abs(dx) / w));
     this.el.classList.toggle('swipe-armed', Math.abs(dx) > w * 0.33);
@@ -1136,10 +1153,36 @@ export class PageView {
     const w = this.el.clientWidth, v = Math.abs(sw.dx) / Math.max(1, performance.now() - sw.t);
     const go = Math.abs(sw.dx) > w * 0.33 || (v > 1.1 && Math.abs(sw.dx) > w * 0.18);
     this.el.classList.remove('swipe-armed');
+    if (sw.part === 'pad') { if (go) this.ed.notesSwipeAsk(this, Math.sign(sw.dx)); else this.ghostBack(); return; }
     if (go) this.ed.swipeAsk(this, Math.sign(sw.dx));
     else this.swipeReset();
   }
-  swipeCancel() { if (this.sw && this.sw.active) this.swipeReset(); this.sw = null; }
+  // a copy of the notes pad that slides sideways while the real one is covered up
+  padGhost() {
+    const pad = this.regions.find(r => r.kind === 'pad'); if (!pad) return;
+    const s = this.v.s, W = this.W, d = this.dpr || 1;
+    const x = (pad.x - this.v.ox) * W * s, y = (pad.y - this.v.oy) * W * s, w = pad.w * W * s, hh = pad.h * W * s;
+    const c = h('canvas'); c.width = Math.round(w * d); c.height = Math.round(hh * d); c.style.width = w + 'px'; c.style.height = hh + 'px';
+    const g = c.getContext('2d');
+    for (const src of [this.bg, this.hl, this.ink]) { try { g.drawImage(src, x * d, (y - this.winY) * d, w * d, hh * d, 0, 0, w * d, hh * d); } catch (e) { /* off screen */ } }
+    const pos = { left: x + 'px', top: y + 'px', width: w + 'px', height: hh + 'px' };
+    this.ghostCover = h('div.pad-cover', { style: pos });
+    this.ghost = h('div.pad-ghost', { style: pos }, c, h('span.pad-ghost-l', icon('trash', 16), 'Delete notes'));
+    this.surf.append(this.ghostCover, this.ghost);
+  }
+  ghostBack() {
+    const g = this.ghost, cv = this.ghostCover; if (!g) return;
+    this.ghost = this.ghostCover = null;
+    g.classList.add('back'); g.style.transform = ''; g.style.opacity = '';
+    setTimeout(() => { g.remove(); if (cv) cv.remove(); }, 260);
+  }
+  ghostAway(dir) {
+    const g = this.ghost, cv = this.ghostCover; if (!g) return;
+    this.ghost = this.ghostCover = null;
+    g.classList.add('back'); g.style.transform = `translateX(${dir * 110}%) rotate(${dir * 5}deg)`; g.style.opacity = '0';
+    setTimeout(() => { g.remove(); if (cv) cv.remove(); }, 260);
+  }
+  swipeCancel() { if (this.sw && this.sw.active) { if (this.sw.part === 'pad') this.ghostBack(); else this.swipeReset(); } this.sw = null; }
   swipeReset() {
     this.el.classList.add('swipe-back'); this.el.classList.remove('swiping', 'swipe-armed');
     this.el.style.transform = ''; this.el.style.opacity = '';
