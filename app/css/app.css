@@ -88,7 +88,7 @@ select.inp { appearance: none; background-image: linear-gradient(45deg, transpar
 .tree-r .ic { color: var(--faint); }
 .tree-tw { position: relative; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 4px; color: var(--muted); flex: none; }
 .tree-tw.none { visibility: hidden; }
-.tree-r.drop, .card.drop, .row.drop { background: var(--accent-soft); outline: 2px dashed var(--accent); outline-offset: -2px; }
+.tree-r.drop, .card.drop, .row.drop, .nav.drop, .crumb.drop { background: var(--accent-soft); outline: 2px dashed var(--accent); outline-offset: -2px; }
 .storage { padding: 10px 12px; font-size: 12.5px; color: var(--muted); }
 .storage-l { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
 .storage-bar { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }

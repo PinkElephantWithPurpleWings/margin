@@ -86,7 +86,7 @@ export class Drive {
       h('button.new-btn', { onclick: e => this.newMenu(e.currentTarget) }, icon('plus', 22), 'New'),
       h('nav.navs',
         nav('home', 'home', 'Home', '#/home'),
-        nav('folder', 'folder', 'My Drive', '#/'),
+        this.rootNav = nav('folder', 'folder', 'My Drive', '#/'),
         this.tree(),
         nav('notebooks', 'notebook', 'Notebooks', '#/notebooks'),
         nav('recent', 'clock', 'Recent', '#/recent'),
@@ -97,6 +97,7 @@ export class Drive {
       this.storageEl = h('div.storage'),
       nav('settings', 'settings', 'Settings', '#/settings'),
     );
+    this.dropTarget(this.rootNav, 'root');          // drag anything onto "My Drive" to move it to the top level
     this.syncBadge();
     this.renderStorage();
   }
@@ -115,6 +116,8 @@ export class Drive {
           h('button.tree-tw' + (hasKids ? '' : '.none'), { onclick: e => { e.preventDefault(); e.stopPropagation(); if (open.has(id)) open.delete(id); else open.add(id); localStorage.setItem('nd.treeOpen', JSON.stringify([...open])); this.renderSide(); } }, icon(isOpen ? 'chevD' : 'chevR', 14)),
           icon('folder', 17), h('span', f.name));
         this.dropTarget(row, id);
+        row.draggable = true;                        // drag a folder in the sidebar onto another folder / My Drive
+        row.addEventListener('dragstart', e => { e.dataTransfer.setData('application/x-nd', JSON.stringify([f._id])); e.dataTransfer.effectAllowed = 'move'; });
         into.appendChild(row);
         if (isOpen && hasKids) walk(id, depth + 1, into);
       }
@@ -177,8 +180,8 @@ export class Drive {
     this.fab.hidden = r.view === 'settings' || r.view === 'trash';
     const crumbs = h('div.crumbs');
     if (r.view === 'folder') {
-      crumbs.appendChild(h('a.crumb', { href: '#/' }, 'My Drive'));
-      for (const f of folderPath(r.id)) { crumbs.append(icon('chevR', 14), h('a.crumb', { href: '#/f/' + idOf(f._id) }, f.name)); }
+      const top = h('a.crumb', { href: '#/' }, 'My Drive'); this.dropTarget(top, 'root'); crumbs.appendChild(top);
+      for (const f of folderPath(r.id)) { const c = h('a.crumb', { href: '#/f/' + idOf(f._id) }, f.name); this.dropTarget(c, idOf(f._id)); crumbs.append(icon('chevR', 14), c); }
       if (r.id !== 'root') crumbs.appendChild(h('button.icon-btn.sm', { title: 'Folder options', onclick: e => this.itemMenu(idx.folders.get(r.id), e.currentTarget) }, icon('chevD', 16)));
     } else crumbs.appendChild(h('span.crumb', { notebooks: 'Notebooks', recent: 'Recent', starred: 'Starred', trash: 'Trash', search: 'Search results', settings: 'Settings' }[r.view] || ''));
     this.search = h('input.search', { type: 'search', placeholder: 'Search names, typed text and PDFs', 'aria-label': 'Search', value: r.view === 'search' ? r.q : '', enterkeyhint: 'search' });
@@ -632,6 +635,10 @@ export class Drive {
     items.push({ sep: true });
     items.push({ label: 'Rename', icon: 'text', hint: 'F2', onClick: () => this.rename(d) });
     items.push({ label: 'Move to…', icon: 'move', onClick: () => this.moveDlg([d]) });
+    if (d.parent && d.parent !== 'root' && !d.trashedAt) {
+      const par = idx.folders.get(d.parent);
+      if (par) items.push({ label: `Move out of “${par.name}”`, icon: 'move', onClick: () => this.moveTo([d], par.parent || 'root') });
+    }
     items.push({ label: d.star ? 'Remove star' : 'Star', icon: 'star', onClick: () => patch(d._id, { star: !d.star }) });
     if (t === 'nb') {
       items.push({ label: 'Cover colour', icon: 'palette', sub: COVERS.map((c, i) => ({ label: COVER_NAMES[i] || c, swatch: c, checked: d.cover === c, onClick: () => patch(d._id, { cover: c }) })) });
