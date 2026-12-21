@@ -1,5 +1,4 @@
-// One page on screen: canvases, input, ink, lasso, items. Port of reference/pad.js (SPEC §2–§7)
-// extended with regions (slide + notes pad), text boxes, images, shapes, laser and selection tools.
+// One page on screen: canvases, input, ink, lasso, regions (slide + notes pad), text boxes, images, shapes.
 import { h, rid, clamp } from './util.js';
 import { idOf, strokeId, itemId, putNew, patch, patchMany, idx, putBlob } from './store.js';
 import { packPts, inPoly, dseg, bboxOf, boxHit, translate, scaleAbout, mul, I, isIdentity, roundM, unionBox, boxesOverlap, apply, mscale } from './geom.js';
@@ -328,7 +327,6 @@ export class PageView {
       g.setLineDash([6 / s, 4 / s]); g.lineWidth = 1.5 / s; g.strokeStyle = acc;
       g.fillStyle = isDark() ? 'rgba(127,211,220,0.08)' : 'rgba(15,110,122,0.07)';
       g.fillRect(x, y, w, hh); g.strokeRect(x, y, w, hh); g.setLineDash([]);
-      // resize handle (bottom-right)
       const r = 7 / s; g.fillStyle = pal().paper; g.strokeStyle = acc; g.lineWidth = 2 / s;
       g.beginPath(); g.arc(x + w, y + hh, r, 0, 7); g.fill(); g.stroke();
     }
@@ -400,7 +398,7 @@ export class PageView {
     }
     g.shadowBlur = 0;
   }
-  // incremental drawing of the stroke being written (SPEC §6.1 — never redraw everything per move)
+  // draw only the newest segment of the live stroke; redrawing it all on every move lags
   liveSeg(S, a, b) {
     if (S.k === 'p' && S.g) {
       const g = this.g.hl; this.view(g);
@@ -511,7 +509,7 @@ export class PageView {
     }
     this.tapEnd(e);
   }
-  // quick finger double-tap toggles pen ↔ eraser (SPEC §4)
+  // quick finger double-tap toggles pen ↔ eraser
   tapStart(e) { if (e.touches.length === 1) { const t = e.touches[0]; this.ft = { t0: Date.now(), x: t.clientX, y: t.clientY, id: t.identifier, moved: 0, n: this.list.length }; } else this.ft = null; }
   tapMove(e) { if (!this.ft) return; for (const t of e.changedTouches) if (t.identifier === this.ft.id) this.ft.moved = Math.max(this.ft.moved, Math.hypot(t.clientX - this.ft.x, t.clientY - this.ft.y)); }
   tapEnd(e) {
@@ -741,7 +739,6 @@ export class PageView {
     }
     const BS = this.addStrokeDoc(doc);
     if (S.shape) { this.shapeEd = { id: doc._id }; this.redrawOv(); }
-    // the incremental drawing used per-segment paths; a full stroke redraw is not needed (SPEC §6)
     if (S.locked) this.req();
     this.ed.commit(S.k === 'e' ? 'Erase' : 'Stroke', [{ _id: doc._id, before: { del: true }, after: { del: false }, create: doc }], this, false);
     this.maybeAutoExtend(BS);
@@ -763,7 +760,7 @@ export class PageView {
     }
   }
 
-  // ---- stroke eraser: remove any stroke the tip passes near (SPEC §2) ----
+  // ---- stroke eraser ----
   sweepAt(w) {
     const r = 9 / (this.W * this.v.s); let hit = false;
     for (let i = this.list.length - 1; i >= 0; i--) {
@@ -778,7 +775,7 @@ export class PageView {
     if (hit) this.req();
   }
 
-  // ---- lasso (SPEC §2: ≥60% of ≤40 sampled points inside; bbox first) ----
+  // ---- lasso: a stroke counts if ≥60% of up to 40 sampled points are inside (bbox check first) ----
   lassoEnd() {
     const P = this.lasso; this.lasso = null;
     if (P.length <= 3) {
@@ -867,7 +864,7 @@ export class PageView {
   }
   clearSel() { if (!this.sel) return; this.sel = null; this.selFromLasso = false; this.redrawOv(); this.ed.hideSelMenu(this); }
 
-  // ---- dragging a selection: two offscreen bitmaps per layer, blit with offset (SPEC §6.7) ----
+  // ---- dragging a selection: two offscreen bitmaps per layer, blit with offset ----
   layer() { const c = document.createElement('canvas'); c.width = this.ink.width; c.height = this.ink.height; const g = c.getContext('2d'); this.view(g); return [c, g]; }
   startDrag(w, mode) {
     const b = this.selBox(), pad = 8 / (this.W * this.v.s);
@@ -1092,7 +1089,6 @@ export class PageView {
     const text = e.ta.value.replace(/\s+$/, '');
     e.ta.remove();
     const it = e.it;
-    // measure height
     const c = document.createElement('canvas').getContext('2d'), B = itemBox(it, this.regions);
     c.font = `${B.fs * this.W}px ${FONT}`;
     const lines = wrapText(c, text, B.w * this.W);

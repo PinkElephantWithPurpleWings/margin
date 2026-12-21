@@ -67,9 +67,7 @@ export class Viewer {
       body.appendChild(h('div.empty', icon('cloudOff', 40), h('b', 'This file is not on this device yet'), h('small', 'It will appear once sync finishes.')));
     }
   }
-  // Web pages (study guides and the like) run for real, inside a locked frame: the page can run its own
-  // scripts, but it can't see Margin, your notes or your sign-in. What it saves (pad handwriting, checked-off
-  // answers) goes into Margin's synced database, so it shows up on every device, live.
+  // HTML files run in a sandboxed frame (never allow-same-origin); what they save syncs through pagestate.js.
   async html(f, body) {
     const fid = idOf(f._id);
     const src = await (await getBlob(f.cur)).text();
@@ -134,11 +132,8 @@ export class Viewer {
   destroy() { if (this.onMsg) window.removeEventListener('message', this.onMsg); if (this.offRemote) this.offRemote(); for (const u of this.urls) URL.revokeObjectURL(u); this.el.remove(); }
 }
 
-// The locked frame has no storage of its own. This gives the page stand-ins that start with everything it
-// saved before (on any device) and send each change to Margin:
-//  - localStorage
-//  - window.claude.use('db' | 'user'), the notes database Claude-made pages use (study-guide pads sync
-//    through it, with live updates from other devices)
+// The sandboxed frame has no real storage, so it gets stand-ins for localStorage and window.claude.use('db'|'user'),
+// preloaded with what it saved before and reporting each change back to Margin.
 function withBridge(src, state) {
   const json = JSON.stringify(state).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
   const shim = `<script>(function(){

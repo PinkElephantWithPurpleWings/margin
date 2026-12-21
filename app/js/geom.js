@@ -1,6 +1,6 @@
 // Geometry + point encoding.
 
-// ---- compact point encoding (SPEC §8, with finer resolution) ----
+// ---- compact point encoding ----
 // x, y are normalized to page width; stored ×20000 (≈0.04 px on an 800 px page),
 // pressure ×100, delta-encoded, comma-joined.
 const SC = 20000, PS = 100;

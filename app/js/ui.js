@@ -25,6 +25,16 @@ export function snack(text, { action = null, onAction = null, ms = 6000, kind = 
 }
 export function hideSnack() { if (snackEl) snackEl.classList.remove('on'); }
 
+// Start-up notices wait their turn: no dialog, sign-in screen or other snackbar on screen.
+// Chained so two waiters never fire together and overwrite each other.
+let quietChain = Promise.resolve();
+const busy = () => document.querySelector('.dlg-back, .signin') || (snackEl && snackEl.classList.contains('on'));
+export function whenQuiet() {
+  const p = quietChain.then(() => new Promise(res => { const t = () => busy() ? setTimeout(t, 500) : res(); t(); }));
+  quietChain = p.then(() => new Promise(res => setTimeout(res, 600)));
+  return p;
+}
+
 // Turn an error into a plain sentence with a next step. The raw text stays behind "Details".
 export function friendly(e) {
   const m = String((e && e.message) || e || '');

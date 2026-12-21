@@ -111,7 +111,7 @@ export function strokeColor(S) {
   if (S.k === 'h') return S.c && S.c[0] === '#' ? S.c : hlColor(S.c || 'ink');
   return inkColor(S.c, S.sheet, S.bk);
 }
-// Pen width at a point: base × (0.55 + pressure)  (SPEC §2)
+// Pen width at a point: base × (0.55 + pressure)
 // width multiplier for a pressure value, per pen style (fountain = the original pen)
 export function penFactor(st, p) {
   p = p == null ? 0.5 : p;
@@ -127,7 +127,7 @@ export function segWidth(S, p, W) {
   const flat = S.k !== 'p';
   return (flat ? S.w : S.w * penFactor(S.st, p)) * W * S.ws;
 }
-// Draw a whole stroke as a few paths grouped by (rounded) width (SPEC §6.2)
+// Draw a whole stroke as a few paths grouped by (rounded) width
 export function drawStroke(g, S, W, color) {
   const p = S.world; if (!p || !p.length) return;
   const col = color || strokeColor(S);

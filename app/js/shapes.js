@@ -1,7 +1,5 @@
-// Shapes for "draw and hold": the stroke is recognised as a shape model (line, angle, triangle/polygon, box,
-// circle/ellipse, arc, parabola). While the pen is still down, moving it adjusts the shape; afterwards the shape
-// shows handles you can drag. Angles snap to 0°, 90°, 180° and 270° when you're close.
-// Every model is in world units (page width = 1). render() turns it into stroke points.
+// Draw-and-hold shapes: recognise a stroke as a shape model, adjustable while the pen is down and by handles after.
+// Models are in world units (page width = 1); render() turns one into stroke points.
 
 const TAU = Math.PI * 2, RIGHT = Math.PI / 2;
 const SNAP = 7 * Math.PI / 180;   // how close (in angle) counts as "meant to be straight"

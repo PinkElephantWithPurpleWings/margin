@@ -1,7 +1,5 @@
-// Claude → Margin relay (app side). The server's helper watches one Google Drive folder and keeps the
-// files on its hard drives; this adds them to the "From Claude" folder. A changed file becomes a new
-// version of the same Margin file, so anything you wrote on it stays. Subfolders in Drive become the same
-// subfolders inside "From Claude".
+// Claude relay, app side: files the helper pulled from the Drive inbox land in "From Claude" (same subfolders).
+// A changed file becomes a new version of the same Margin file so ink on it is kept.
 import { idx, create, setFileVersion, pieceVersion, serverFilesOn, patch } from './store.js';
 import { toast } from './ui.js';
 

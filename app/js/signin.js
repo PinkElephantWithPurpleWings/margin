@@ -1,5 +1,4 @@
-// Sign-in screen. When Margin is opened from your server and this device isn't signed in yet, this is
-// the first thing you see, so sync can't be forgotten. It comes back if the sign-in ever runs out.
+// Sign-in screen: shown first on a Margin server when this device has no session, and again if it expires.
 import { h } from './util.js';
 import { icon } from './icons.js';
 import { login, syncConfig } from './sync.js';
@@ -58,7 +57,7 @@ export function signIn({ user = '', again = false, url = '' } = {}) {
       err, go,
       h('button.signin-skip', { type: 'button', onclick: () => { if (!again) localStorage.setItem(SKIP, '1'); finish(false); } },
         again ? 'Not now' : 'Use on this device only'),
-      again ? null : h('small.signin-note', 'You can sign in later from the “Sign in” button next to Margin, or in Settings.'),
+      again ? null : h('small.signin-note', 'You can sign in later from the “Sign in” button under Margin, or in Settings.'),
     );
     const wrap = h('div.signin', form);
     document.body.appendChild(wrap);

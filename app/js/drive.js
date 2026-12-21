@@ -183,12 +183,12 @@ export class Drive {
       const top = h('a.crumb', { href: '#/' }, 'My Drive'); this.dropTarget(top, 'root'); crumbs.appendChild(top);
       for (const f of folderPath(r.id)) { const c = h('a.crumb', { href: '#/f/' + idOf(f._id) }, f.name); this.dropTarget(c, idOf(f._id)); crumbs.append(icon('chevR', 14), c); }
       if (r.id !== 'root') crumbs.appendChild(h('button.icon-btn.sm', { title: 'Folder options', onclick: e => this.itemMenu(idx.folders.get(r.id), e.currentTarget) }, icon('chevD', 16)));
-    } else crumbs.appendChild(h('span.crumb', { notebooks: 'Notebooks', recent: 'Recent', starred: 'Starred', trash: 'Trash', search: 'Search results', settings: 'Settings' }[r.view] || ''));
+    } else if (r.view !== 'home') crumbs.appendChild(h('span.crumb', { notebooks: 'Notebooks', recent: 'Recent', starred: 'Starred', trash: 'Trash', search: 'Search results', settings: 'Settings' }[r.view] || ''));
     this.search = h('input.search', { type: 'search', placeholder: 'Search names, typed text and PDFs', 'aria-label': 'Search', value: r.view === 'search' ? r.q : '', enterkeyhint: 'search' });
     this.search.addEventListener('input', debounce(() => { const q = this.search.value.trim(); if (q) this.app.go('#/search/' + encodeURIComponent(q)); else if (this.route.view === 'search') this.app.go('#/'); }, 250));
     t.append(
       h('button.icon-btn.only-mobile', { 'aria-label': 'Menu', onclick: () => this.drawer(true) }, icon('menu')),
-      crumbs, h('div.grow'),
+      r.view === 'home' ? this.greeting() : crumbs, h('div.grow'),
       h('label.search-w', icon('search', 18), this.search),
     );
     if (r.view !== 'settings' && r.view !== 'home') t.append(
@@ -328,21 +328,32 @@ export class Drive {
     await setArchived(kids, false);
     for (const s of idx.folders.values()) if ((s.parent || 'root') === fid) await this.unarchiveFolder(idOf(s._id));
   }
-  welcome() {
+  welcome(home = false) {
     return h('div.welcome',
       h('div.welcome-art', icon('pen', 40)),
-      h('h2', 'Your drive is empty'),
-      h('p', 'Make a notebook, import lecture slides to write next to, or drop any files here.'),
+      h('h2', home ? 'Ready to take notes?' : 'Your drive is empty'),
+      h('p', home ? 'Your recent notebooks and starred items will appear here.' : 'Start a notebook, bring in your lecture slides or drop files here.'),
       h('div.welcome-acts',
         h('button.btn.primary', { onclick: () => this.newNotebookDlg() }, icon('notebook', 18), 'New notebook'),
         h('button.btn', { onclick: () => this.importSlidesDlg() }, icon('slides', 18), 'Import slides'),
         h('button.btn', { onclick: () => this.upload() }, icon('upload', 18), 'Upload files'),
+        home ? h('a.btn', { href: '#/' }, icon('folder', 18), 'My Drive') : null,
       ),
       h('p.hint', 'Tip: everything is saved on this device first, so it works without internet. Connect your server in Settings to sync.'));
   }
   empty(r) {
-    const t = { folder: ['This folder is empty', 'Drop files here, or use New.'], notebooks: ['No notebooks yet', 'Use New → Notebook.'], recent: ['Nothing recent', 'Things you open show up here.'], starred: ['Nothing starred', 'Star important things to find them fast.'], trash: ['Trash is empty', ''], search: ['Searching…', 'Looking at names, typed text and the text on PDFs and slides.'] }[r.view] || ['', ''];
-    return h('div.empty', icon({ trash: 'trash', starred: 'star', recent: 'clock', search: 'search' }[r.view] || 'folder', 40), h('b', t[0]), h('small', t[1]));
+    const [ic, title, hint] = {
+      folder: ['folder', 'This folder is empty', 'Drop files here or use New to add a notebook.'],
+      notebooks: ['notebook', 'No notebooks yet', 'Start a notebook or import your lecture slides.'],
+      recent: ['clock', 'Nothing recent', 'Files and notebooks you use will appear here.'],
+      starred: ['star', 'Nothing starred', 'Open the ⋯ menu on a notebook, folder or file and choose Star.'],
+      trash: ['trash', 'Trash is empty', ''],
+      search: ['search', 'Searching…', 'Checking names, typed text, PDFs and slides.'],
+    }[r.view] || ['folder', '', ''];
+    return h('div.empty', icon(ic, 36), h('b', title), h('small', hint),
+      r.view === 'folder' ? h('button.btn.primary', { onclick: () => this.upload() }, icon('upload', 18), 'Upload files') : null,
+      r.view === 'notebooks' ? h('button.btn.primary', { onclick: () => this.newNotebookDlg() }, icon('plus', 18), 'New notebook') : null,
+      ['starred', 'recent'].includes(r.view) ? h('a.btn', { href: '#/' }, icon('folder', 18), 'My Drive') : null);
   }
   async searchText(q, c) {
     // search typed text boxes across notebooks (handwriting is not searchable without OCR)
@@ -405,7 +416,6 @@ export class Drive {
       const empty = c.querySelector('.empty'); if (empty) empty.remove();
       c.appendChild(box);
     }
-    // finished: say so plainly
     const empty = c.querySelector('.empty');
     if (empty && !found) {
       empty.querySelector('b').textContent = `Nothing found for “${q}”`;
@@ -442,29 +452,35 @@ export class Drive {
     return el;
   }
   more(d) { return h('button.card-more', { title: 'More', 'aria-label': 'More', onclick: e => { e.stopPropagation(); this.itemMenu(d, e.currentTarget); } }, icon('moreV', 18)); }
-  folderCard(d) {
+  folderCard(d, featured = false) {
     const n = children(idOf(d._id)); const count = n.folders.length + n.files.length + n.notebooks.length;
-    const el = h('div.card.folder', h('span.f-ic', icon('folder', 22)), h('div.card-t', h('b', d.name), h('small', count ? `${count} item${count === 1 ? '' : 's'}` : 'Empty')), d.star ? h('span.star-on', icon('star', 14)) : null, this.more(d));
+    const el = h('div.card.folder' + (featured ? '.featured' : ''),
+      featured ? h('div.folder-cover', { 'aria-hidden': 'true' }, h('span.folder-art')) : h('span.f-ic', icon('folder', 22)),
+      h('div.card-t', h('b', d.name), h('small', count ? `${count} item${count === 1 ? '' : 's'}` : 'Empty')), d.star ? h('span.star-on', icon('star', 14)) : null, this.more(d));
     this.dropTarget(el, idOf(d._id));
     return this.common(el, d);
   }
   nbCard(d) {
     const img = h('div.nb-cover', { style: { '--cover': d.cover || '#0F6E7A' } });
     const pages = pagesOf(idOf(d._id)).length;
+    const slides = d.kind === 'slides';
     const el = h('div.card.nb',
       img,
-      h('div.card-t', h('b', d.name), h('small', `${d.kind === 'slides' ? pages + ' slides' : pages + ' page' + (pages === 1 ? '' : 's')} · ${fmtDate(d.mt)}`)),
+      h('div.card-t', h('b', d.name), h('small',
+        slides ? icon('slides', 15, 'nb-kind') : null,
+        `${pages} ${slides ? 'slide' : 'page'}${pages === 1 ? '' : 's'} · ${fmtDate(d.mt)}`)),
       d.star ? h('span.star-on', icon('star', 14)) : null, this.more(d));
-    if (d.kind === 'slides') el.querySelector('.nb-cover').appendChild(h('span.nb-kind', icon('slides', 14), 'Slides'));
     this.cover(d).then(u => { if (u) { img.style.backgroundImage = `url("${u}")`; img.classList.add('has'); } });
     return this.common(el, d);
   }
   // ---------------- Home: what Claude sent, starred things, where you left off ----------------
+  greeting() {
+    const hr = new Date().getHours();
+    return h('div.home-hi', h('h2', hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening'),
+      h('small', new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })));
+  }
   home(c) {
     const live = d => !isHidden(d);
-    const hr = new Date().getHours();
-    c.appendChild(h('div.home-hi', h('h2', hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening'),
-      h('small', new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' }))));
     const sec = (title, ic, list, render, more) => {
       if (!list.length) return false;
       c.appendChild(h('h3.sec.home-sec', icon(ic, 18), h('span', title), more ? h('a.sec-more', { href: more }, 'See all') : null));
@@ -473,7 +489,7 @@ export class Drive {
       c.appendChild(box);
       return true;
     };
-    const card = d => d._id.startsWith('nb:') ? this.nbCard(d) : d._id.startsWith('fo:') ? this.folderCard(d) : this.fileCard(d);
+    const card = d => d._id.startsWith('nb:') ? this.nbCard(d) : d._id.startsWith('fo:') ? this.folderCard(d, true) : this.fileCard(d);
     const claude = [...idx.files.values()].filter(f => f.claude && live(f) && !f.arch).sort((a, b) => (b.claude.at || 0) - (a.claude.at || 0)).slice(0, 8);
     const starred = [...idx.notebooks.values()].filter(n => n.star && n.kind !== 'ann' && live(n))
       .concat([...idx.files.values()].filter(f => f.star && live(f)), [...idx.folders.values()].filter(f => f.star && live(f) && f._id !== 'fo:fromclaude'))
@@ -482,7 +498,7 @@ export class Drive {
     let any = sec('From Claude', 'sparkle', claude, card, idx.folders.get('fromclaude') ? '#/f/fromclaude' : null);
     any = sec('Starred', 'star', starred, card, '#/starred') || any;
     any = sec('Jump back in', 'clock', recent, card, '#/recent') || any;
-    if (!any) c.appendChild(this.welcome());
+    if (!any) c.appendChild(this.welcome(true));
     else if (!starred.length) c.appendChild(h('p.home-tip', icon('star', 16), 'Tip: star your class notebooks (⋯ → Star) and they stay here on Home.'));
   }
   claudeTag(d) {
@@ -544,7 +560,6 @@ export class Drive {
         url = cv.toDataURL('image/jpeg', 0.8);
       }
       else if (isHtml) {
-        // a picture of the page itself
         if (f.size < 30e6) { const { htmlThumb } = await import('./htmlthumb.js'); url = htmlThumb(await (await getBlob(f.cur)).text()); }
       }
       else if (/^text\/|json|csv|xml/.test(f.mime || '') || ['txt', 'md', 'csv', 'json', 'log'].includes(extOf(f.name))) {

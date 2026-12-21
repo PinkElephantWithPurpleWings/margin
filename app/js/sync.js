@@ -1,7 +1,5 @@
-// Live two-way replication with CouchDB on the home server (like Obsidian Self-hosted LiveSync).
-// Every change is written to this device first, then pushed within about a second.
-// Works offline and catches up on reconnect. Sign-in uses a CouchDB session cookie, so no
-// password is stored on the device.
+// Live two-way replication with the server's CouchDB; writes land locally first.
+// Sign-in uses a CouchDB session cookie, so no password is stored on the device.
 import { Emitter } from './util.js';
 import { PouchDB } from './libs.js';
 import { getDB } from './store.js';

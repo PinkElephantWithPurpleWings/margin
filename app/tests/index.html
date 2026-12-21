@@ -92,7 +92,7 @@ await test('shape recognition: circle, rectangle, line', () => {
   ok(/Circle|Ellipse/.test(r[0]), 'circle → ' + r[0]); ok(r[1] === 'Rectangle', 'rect → ' + r[1]); ok(r[2] === 'Line', 'line → ' + r[2]);
   return r.join(', ');
 });
-await test('lasso selection over 3000 strokes is fast (SPEC §6)', () => {
+await test('lasso selection over 3000 strokes is fast', () => {
   const strokes = [];
   for (let i = 0; i < 3000; i++) { const x = Math.random(), y = Math.random() * 1.3, pts = []; for (let k = 0; k < 40; k++) pts.push([x + k * 0.002, y + Math.sin(k) * 0.004]); strokes.push({ pts, box: bboxOf(pts) }); }
   const lasso = []; for (let i = 0; i < 80; i++) { const a = i / 80 * Math.PI * 2; lasso.push([0.5 + 0.2 * Math.cos(a), 0.5 + 0.2 * Math.sin(a)]); }

@@ -133,7 +133,6 @@ export class Editor {
   renderPages() {
     const pages = pagesOf(this.nbId);
     const want = pages.map(p => idOf(p._id));
-    // remove views no longer present
     for (const [id, pv] of this.views) if (!want.includes(id)) { this.io.unobserve(pv.el); pv.unmount(); pv.el.remove(); this.views.delete(id); }
     let prev = null;
     pages.forEach((p, i) => {
@@ -315,7 +314,7 @@ export class Editor {
   // ---------------- toolbar ----------------
   buildToolbar() {
     const tb = h('footer.tb');
-    const btn = (k, ic, label, title) => h('button.tb-tool', { 'data-tool': k, 'data-more': ['pen', 'glow', 'hl', 'clip'].includes(k) ? '1' : null, title: title || label, onclick: e => {
+    const btn = (k, ic, label, title) => h('button.tb-tool', { 'data-tool': k, 'aria-label': label, 'data-more': ['pen', 'glow', 'hl', 'clip'].includes(k) ? '1' : null, title: title || label, onclick: e => {
       // tap the pen, glow pen or highlighter again to open its size / style / colour settings
       if ((k === 'pen' || k === 'glow' || k === 'hl') && tool().mode === k) { this.penPanel(e.currentTarget); return; }
       // tap Clip again to switch between a box and a freehand loop
@@ -335,13 +334,15 @@ export class Editor {
       h('span.tb-sep'), this.undoBtn, this.redoBtn,
     );
     this.oneSep = h('span.tb-sep');
-    this.swatches = h('div.tb-sw');
-    this.widthBtn = h('button.tb-mini.tb-size', { title: 'Size, style and colours', onclick: e => this.widthMenu(e.currentTarget) });
+    this.swatches = h('div.tb-palette');
+    this.customPicker = h('input.sw-pick', { type: 'color', value: '#7c3aed', title: 'Custom colour', onchange: e => addCustomColor(e.target.value) });
+    const colours = h('div.tb-sw', this.swatches, h('label.sw.sw-add', { title: 'Custom colour' }, icon('plus', 16), this.customPicker));
+    this.widthBtn = h('button.tb-mini.tb-size', { 'aria-label': 'Size, style and colours', title: 'Size, style and colours', onclick: e => this.widthMenu(e.currentTarget) });
     this.zl = h('button.tb-mini.zl', { title: 'Reset zoom', onclick: () => this.active && this.active.resetZoom() }, '100%');
     this.clearBtn = h('button.tb-mini', { title: 'Remove everything you wrote on the page you are on (tap twice)', onclick: () => this.clearTap() }, 'Clear page');
     this.fingerChk = h('input', { type: 'checkbox', onchange: e => setFinger(e.target.checked) });
-    this.pasteBtn = h('button.tb-mini', { title: 'Paste', onclick: () => this.pasteHere() }, icon('paste', 18), 'Paste');
-    this.colorGrp = h('div.tb-grp', this.swatches, this.widthBtn);
+    this.pasteBtn = h('button.tb-mini.tb-paste', { 'aria-label': 'Paste', title: 'Paste', onclick: () => this.pasteHere() }, icon('paste', 18), h('span', 'Paste'));
+    this.colorGrp = h('div.tb-grp.tb-colours', colours, this.widthBtn);
     const row2 = h('div.tb-row.tb-row2',
       h('span.tb-sep.tb-sep2'),
       h('button.tb-mini', { title: 'Zoom out', onclick: () => this.active && this.active.zoomCenter(this.active.v.s / 1.5) }, '−'),
@@ -685,8 +686,8 @@ export class Editor {
       if (T.color === c) b.classList.add('on');
       this.swatches.appendChild(b);
     }
-    const pick = h('input.sw-pick', { type: 'color', value: '#7c3aed', title: 'Custom colour', onchange: e => addCustomColor(e.target.value) });
-    this.swatches.appendChild(h('label.sw.sw-add', { title: 'Custom colour' }, icon('plus', 14), pick));
+    // Keep the colour picker outside the scrolling swatches. Reset it for repeat picks.
+    this.customPicker.value = '#7c3aed';
     const wv = T.mode === 'hl' ? (T.hlWidth || 1) : (T.width || 1), dot = Math.min(16, 3 + wv * 3);
     const dotEl = h('span.wdot', { style: { width: dot + 'px', height: dot + 'px' } });
     if (T.mode === 'glow') dotEl.style.boxShadow = `0 0 0 3px ${T.glowC || '#FFE45C'}`;
@@ -699,6 +700,15 @@ export class Editor {
       if (pv.sel && T.mode !== 'lasso' && !pv.dragging) { /* keep selection visible until next action */ }
     }
     this.pasteBtn.style.display = this.app.clipboard ? '' : 'none';
+    // A pen preset or the colour picker may select a swatch outside the visible strip.
+    if (T.custom?.length || this.app.clipboard) {
+      const list = this.swatches, selected = list.querySelector('.on');
+      if (selected && list.clientWidth && list.scrollWidth > list.clientWidth) {
+        const left = selected.offsetLeft - 4, right = selected.offsetLeft + selected.offsetWidth + 4;
+        if (left < list.scrollLeft) list.scrollLeft = left;
+        else if (right > list.scrollLeft + list.clientWidth) list.scrollLeft = right - list.clientWidth;
+      }
+    }
     this.syncUndo(); this.syncZoom();
   }
   pickColor(k) {
@@ -1004,7 +1014,6 @@ export class Editor {
       const s = st; st = null;
       card.classList.remove('dragging'); card.style.transform = '';
       if (!s.go || !s.dy) return;
-      // find drop position
       const cards = [...card.parentNode.children]; const r = card.getBoundingClientRect();
       const y = r.top + r.height / 2 + s.dy;
       let target = cards.findIndex(c => c !== card && c.getBoundingClientRect().top + c.clientHeight / 2 > y);
@@ -1161,7 +1170,6 @@ export class Editor {
       const row = h('div.hist-r', img, h('div.hist-m', h('b', fmtWhen(sn.t)), h('small', `${sn.live.length} item${sn.live.length === 1 ? '' : 's'}`)),
         h('button.btn', { onclick: async () => { await this.restoreSnapshot(pv, sn); d.close(); } }, 'Restore'));
       list.appendChild(row);
-      // preview
       (async () => {
         const ink = await loadInk(pv.id);
         const live = new Map(sn.live.map(x => [x[0], x]));

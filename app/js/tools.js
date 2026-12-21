@@ -1,4 +1,4 @@
-// The current tool is ONE shared setting for every page, remembered across reloads (SPEC §1, §5).
+// The current tool is one shared setting for every page, remembered across reloads.
 import { Emitter } from './util.js';
 
 const KEY = 'nd.tool';
@@ -25,7 +25,7 @@ export function setMode(m) {
   save(); tools.emit('change', T);
 }
 export function setColor(c) {
-  // Tapping a colour keeps you in the drawing tool you're using; from any other tool it switches to pen (SPEC §2).
+  // a colour keeps the current drawing tool; from any other tool it switches to pen
   if (!DRAW.includes(T.mode)) { T.mode = 'pen'; T.lastDraw = 'pen'; }
   T.color = c; T.colors = Object.assign({}, T.colors, { [T.mode]: c });
   save(); tools.emit('change', T);

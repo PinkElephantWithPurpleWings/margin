@@ -1,5 +1,14 @@
 # Margin — changes
 
+## 1.5.0
+
+- **A cleaner look.** Easier-to-read grey text in light and dark mode, rounder search box and cards, a tidier sidebar, bigger section headings, and empty folders now offer a button to get started. Refreshed toolbar icons for the pen, highlighter, glow pen and stroke eraser.
+- **Start-up messages wait their turn.** "Update available" and "Added your notes" no longer pop up over the welcome screen, the sign-in screen or each other; they appear one at a time.
+
+## 1.4.5
+
+- **Move things out of folders.** Drag onto My Drive, a sidebar folder or the folder path at the top, or use ⋯ → Move out of.
+
 ## 1.4.4
 
 - **Better on phones.** The notebook's top bar fits on one line: the page counter no longer stacks up vertically, the title gets the room, the "Saved" words become just the coloured dot, and Export/Import live in the ⋯ and + menus. The toolbar wraps onto a second line so every tool and colour is visible instead of hidden off the edge. In folders, the top shows the folder's full name.

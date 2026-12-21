@@ -1,9 +1,8 @@
-// In-app updates. The helper on your server compares the installed version with the newest GitHub
-// release; "Update now" makes the helper download it and replace the app files. Every device then
-// loads the new version the next time Margin opens.
+// In-app updates: the server helper compares the installed version with the newest GitHub release and,
+// on "Update now", replaces the app files. Devices pick it up on their next start.
 import { h } from './util.js';
 import { helperUrl } from './importer.js';
-import { dialog, snack, toast, progress } from './ui.js';
+import { dialog, snack, toast, progress, whenQuiet } from './ui.js';
 
 const CHECKED = 'nd.updChecked', SKIPPED = 'nd.updSkipped';
 export const INSTALL_CMD = 'bash <(curl -fsSL https://raw.githubusercontent.com/PinkElephantWithPurpleWings/margin/main/install.sh)';
@@ -26,6 +25,7 @@ export async function autoCheck() {
     localStorage.setItem(CHECKED, String(Date.now()));
     const v = await versionInfo();
     if (v.available && localStorage.getItem(SKIPPED) !== v.latest) {
+      await whenQuiet();
       snack(`Margin ${v.latest} is available`, { action: 'See what’s new', onAction: () => showUpdate(v), ms: 12000 });
     }
   } catch (e) { console.warn('update check', e); }

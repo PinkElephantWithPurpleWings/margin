@@ -285,10 +285,8 @@ export async function listSnapshots(pgId) {
 }
 
 // ---------------- binary content (content-addressed chunks) ----------------
-// ---------------- big files on the server's hard drives ----------------
-// When signed in to a Margin server, photos, videos and other big uploads go straight to the server's hard
-// drives (the helper's /blob store) instead of the database, and cold files are moved there every night.
-// Pieces this device doesn't have are fetched from the server when needed (and kept in a cache).
+// On a Margin server, big uploads go to the helper's /blob store instead of CouchDB (cold ones move there
+// nightly); pieces this device lacks are fetched on demand and cached.
 let serverFiles = false;
 export function useServerFiles(on) { serverFiles = !!on; }
 export function serverFilesOn() { return serverFiles; }

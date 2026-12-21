@@ -21,7 +21,7 @@ class App {
     this.clipboard = null;
     this.screen = null;
     this.history = [];
-    this.memNav = /[?&]memnav\b/.test(location.search) || window.name === 'margin-demo'; // the showcase frame can't change its address // ?memnav = test the blocked-address path
+    this.memNav = /[?&]memnav\b/.test(location.search) || window.name === 'margin-demo'; // ?memnav tests the frame-can't-change-address path
     this.memPath = location.hash || '#/';
   }
   async boot() {
@@ -100,7 +100,10 @@ class App {
     // study-guide notes files waiting to go into their guides
     setTimeout(() => import('./pagestate.js').then(async m => {
       const done = await m.absorbPending();
-      if (done.length) import('./ui.js').then(u => u.snack(done.length === 1 ? `Added your notes to ${done[0].guide.name}` : `Added your notes to ${done.length} guides`, { action: 'Open', onAction: () => { location.hash = '#/file/' + done[0].guide._id.slice(3); }, ms: 8000 }));
+      if (!done.length) return;
+      const u = await import('./ui.js');
+      await u.whenQuiet();
+      u.snack(done.length === 1 ? `Added your notes to ${done[0].guide.name}` : `Added your notes to ${done.length} guides`, { action: 'Open', onAction: () => { location.hash = '#/file/' + done[0].guide._id.slice(3); }, ms: 8000 });
     }).catch(e => console.warn('notes files', e)), 6000);
     window.app = this; // handy for debugging
   }

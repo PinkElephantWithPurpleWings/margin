@@ -1,8 +1,5 @@
-// Import from GoodNotes. GoodNotes can export notebooks as PDF (your handwriting is drawn into the PDF), and
-// "export all" gives a .zip of PDFs in folders. Each PDF becomes a Margin notebook whose pages you can keep
-// writing on (the PDF is the page background, like an inserted file). A .goodnotes file is GoodNotes' own
-// format: its handwriting is stored in a private format Margin can't read, so from those we take any PDFs
-// that were imported into it and tell you to export as PDF to keep the handwriting.
+// GoodNotes import. PDF exports (or the .zip from "export all") become notebooks with each PDF page as background.
+// .goodnotes files keep handwriting in a private format, so we only pull out embedded PDFs and ask for a PDF export.
 import { baseName, extOf, orderSeq, pickFiles } from './util.js';
 import { idx, create, createFile, idOf } from './store.js';
 import { openPdfBytes, pageAspects } from './pdfdoc.js';

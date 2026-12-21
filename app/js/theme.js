@@ -1,4 +1,4 @@
-// Colours from SPEC.md §2 and theme handling (system / light / dark).
+// Ink colours and theme handling (system / light / dark).
 import { Emitter } from './util.js';
 
 export const PEN = { ink: null, blue: '#2563EB', red: '#DC2626', green: '#15803D', orange: '#EA7A0C' };
@@ -34,9 +34,8 @@ export function isDark() { return forced == null ? dark : forced; }
 export function themePref() { return pref; }
 export function setThemePref(p) { pref = p; localStorage.setItem('nd.theme', p); compute(); theme.emit('change', dark); }
 export function pal() { return isDark() ? PAL.dark : PAL.light; }
-// Highlighter. Light theme: the highlight layer is blended with "darken", so text under it stays crisp
-// (SPEC §2). Dark theme: the SPEC's dark colours + "lighten" disappear on white slides and PDFs, so the
-// layer is drawn with the bright colours at 42% opacity instead — visible on dark paper and on slides.
+// Highlighter: light theme blends with "darken" so text stays crisp. In dark theme "lighten" vanished on
+// white slides and PDFs, so the bright colours are drawn at 42% opacity instead.
 export function hlColor(key) { return HL_LIGHT[key] || HL_LIGHT.ink; }
 export function hlLayerAlpha() { return isDark() ? 0.42 : 1; }
 // The default pen ("ink") picks black or white by what's under it: the theme's paper on note pages, and on slides
